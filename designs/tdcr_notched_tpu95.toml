@@ -1,0 +1,40 @@
+# Parametric notched TDCR (fast beam model with exact Neuber Kt). Units: mm, N.
+name = "Notched TDCR, TPU 95A, printed upright"
+type = "tdcr"
+
+[geometry]
+length = 100.0
+layout = "notched"          # uniform | notched | disks
+base_angle_deg = 90.0
+
+[backbone]
+shape = "rect"              # rect | circle | tube | rect_tube
+height = 8.0                # along the bending direction
+width = 8.0
+material = "TPU_95A"        # any library / calibrated name, e.g. TPU_92A, TPU_95A@demo
+
+[notches]
+pitch = 6.0
+width = 2.0                 # axial gap
+depth = 2.5
+side = "both"               # both | tendon | opposite | alternating
+root_radius = 1.0
+
+[tendons]
+offset = 2.6
+hole_diameter = 1.2
+antagonist = true
+friction_mu = 0.1
+tip_anchor_thickness = 3.0
+knot_diameter = 2.0
+
+[print]
+orientation = "vertical"    # vertical | flat_y | flat_z
+layer_height = 0.2
+line_width = 0.42
+
+[loads]
+max_tendon_force = 40.0
+steps = 25
+tip_force = [0.0, 0.0]
+gravity = false

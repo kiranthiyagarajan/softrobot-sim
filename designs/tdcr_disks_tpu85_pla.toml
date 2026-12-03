@@ -1,0 +1,38 @@
+# TPU 85A tube backbone with co-printed PLA spacer disks (multi-material).
+name = "TPU 85A tube + PLA disks"
+type = "tdcr"
+
+[geometry]
+length = 120.0
+layout = "disks"
+base_angle_deg = 90.0
+
+[backbone]
+shape = "tube"
+diameter = 6.0
+inner_diameter = 2.0
+material = "TPU_85A"
+
+[disks]
+pitch = 10.0
+thickness = 2.0
+diameter = 18.0
+material = "PLA"            # PLA | PETG | TPU_98A ...
+join = "stacked"            # stacked (planar bond, printed upright) | sleeve
+fillet_radius = 0.4
+
+[tendons]
+offset = 7.0                # tendon routed through the disks, outside the backbone
+hole_diameter = 1.2
+antagonist = true
+friction_mu = 0.15
+tip_anchor_thickness = 2.0
+knot_diameter = 2.0
+
+[print]
+orientation = "vertical"
+layer_height = 0.2
+
+[loads]
+max_tendon_force = 20.0
+steps = 25

@@ -1,0 +1,36 @@
+# PneuNet bending actuator: TPU 85A body, 0.6 mm PLA strain-limiting layer, printed base-down.
+# Uses the voxel/part pipeline (same as sliced files). --export-stl writes STLs to slice.
+name = "PneuNet TPU 85A + PLA strain layer"
+type = "pneumatic"
+
+[body]
+material = "TPU_85A"
+n_chambers = 6
+chamber_length = 6.0       # axial cavity length
+wall_between = 1.2         # end-wall thickness
+gap = 1.5                  # gap between chamber blocks (0 = continuous body)
+cavity_width = 12.0
+cavity_height = 8.0
+wall_top = 1.2
+wall_side = 1.2
+base = 2.4                 # TPU under the chambers (contains the air channel)
+corner_radius = 0.6
+base_cap = 6.0             # solid end at the clamp / inlet
+tip_cap = 3.0
+channel_width = 2.0
+channel_height = 1.0
+
+[strain_limit]
+material = "PLA"           # PLA | PETG | TPU_98A | none
+thickness = 0.6
+
+[simulation.part]
+clamp_length = 5.0
+slice_thickness = 0.2
+
+[simulation.pneumatic]
+max_pressure_kPa = 350.0
+corner_radius = 0.6
+
+[simulation.loads]
+steps = 20
