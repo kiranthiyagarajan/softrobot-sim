@@ -1,0 +1,202 @@
+[
+ {
+  "case": "tip angle, F=0.5 N",
+  "model": 3.7187804862714255,
+  "reference": 3.7187804862690275,
+  "rel_error": 6.448570282771065e-13,
+  "tol": 0.002,
+  "ok": true
+ },
+ {
+  "case": "tip angle, F=5.0 N",
+  "model": 37.18780486269054,
+  "reference": 37.18780486269028,
+  "rel_error": 7.069543717408278e-15,
+  "tol": 0.002,
+  "ok": true
+ },
+ {
+  "case": "tip angle, F=30.0 N",
+  "model": 223.12682917614305,
+  "reference": 223.12682917614163,
+  "rel_error": 6.368958303971423e-15,
+  "tol": 0.002,
+  "ok": true
+ },
+ {
+  "case": "tip angle, mu=0.1",
+  "model": 29.003605266297495,
+  "reference": 29.003605281399697,
+  "rel_error": -5.207008580132903e-10,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tendon tension at tip, mu=0.1",
+  "model": 3.802650033491226,
+  "reference": 3.802556183432525,
+  "rel_error": 2.4680781604169886e-05,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip angle, mu=0.3",
+  "model": 27.648735945703887,
+  "reference": 27.648736058304287,
+  "rel_error": -4.072533365634664e-09,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tendon tension at tip, mu=0.3",
+  "model": 3.4611237062306275,
+  "reference": 3.4608904734961925,
+  "rel_error": 6.739096085851373e-05,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=0.5",
+  "model": 0.16214508221120894,
+  "reference": 0.1621435756570024,
+  "rel_error": 9.291482566741898e-06,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=0.5",
+  "model": 0.9840835273123547,
+  "reference": 0.9840810375248995,
+  "rel_error": 2.530063440170254e-06,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip rotation,     PL^2/EI=0.5",
+  "model": 14.01078911723639,
+  "reference": 14.010745929590009,
+  "rel_error": 3.0824658871710267e-06,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=2.0",
+  "model": 0.49348828675661305,
+  "reference": 0.49345748039726123,
+  "rel_error": 6.242961263252012e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=2.0",
+  "model": 0.8393764142083807,
+  "reference": 0.8393582791751134,
+  "rel_error": 2.1605831165602362e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip rotation,     PL^2/EI=2.0",
+  "model": 44.792067229689,
+  "reference": 44.79096598327563,
+  "rel_error": 2.45863510463503e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=5.0",
+  "model": 0.7139111144642541,
+  "reference": 0.713791523611907,
+  "rel_error": 0.00016754311082595928,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=5.0",
+  "model": 0.6124018143685469,
+  "reference": 0.6123716392755579,
+  "rel_error": 4.927578459490463e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip rotation,     PL^2/EI=5.0",
+  "model": 69.6384291812226,
+  "reference": 69.63546369390744,
+  "rel_error": 4.258587733688226e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=10.0",
+  "model": 0.8108777354328468,
+  "reference": 0.8106090248802925,
+  "rel_error": 0.0003314921797150822,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=10.0",
+  "model": 0.4450438688663871,
+  "reference": 0.4450044022462424,
+  "rel_error": 8.868815666875715e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip rotation,     PL^2/EI=10.0",
+  "model": 81.95290273691228,
+  "reference": 81.94932487205506,
+  "rel_error": 4.3659479352715314e-05,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip deflection",
+  "model": 0.22072794373598204,
+  "reference": 0.22072880036157078,
+  "rel_error": -3.880896318639804e-06,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip angle, p=20 kPa",
+  "model": 0.13600213694227734,
+  "reference": 0.13600213694215565,
+  "rel_error": 8.946950852005378e-13,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "section EI of tube with offset cavity vs formula",
+  "model": 23842.642529300978,
+  "reference": 23840.76124992954,
+  "rel_error": 7.89102055809683e-05,
+  "tol": 0.01,
+  "ok": true
+ },
+ {
+  "case": "neutral axis position",
+  "model": -0.22523961661341863,
+  "reference": -0.22523961661341854,
+  "rel_error": 3.696806454336957e-16,
+  "tol": 0.01,
+  "ok": true
+ },
+ {
+  "case": "bending stiffness EI",
+  "model": 3547.079921725242,
+  "reference": 3547.23642172524,
+  "rel_error": -4.4118852366108034e-05,
+  "tol": 0.01,
+  "ok": true
+ },
+ {
+  "case": "axial strain",
+  "model": -0.002884615384615381,
+  "reference": -0.002884615384615381,
+  "rel_error": -0.0,
+  "tol": 0.002,
+  "ok": true
+ }
+]
