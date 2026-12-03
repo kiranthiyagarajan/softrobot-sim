@@ -1,0 +1,36 @@
+# Simulation settings for this part (edit and re-run).
+# Units: mm, N, kPa.
+
+[part]
+type = "tdcr"        # tdcr | pneumatic
+axis = "auto"          # robot axis in BUILD coordinates: auto (longest) | x | y | z
+base = "min"           # which end is clamped: min | max (along the axis)
+clamp_length = 0.0     # mm of the base end held in the clamp (not simulated)
+slice_thickness = 0.4  # mm per cross-section along the robot (merge print layers)
+voxel = 0.1            # mm pixel size used to rasterise toolpaths
+object = ""            # pick one object on a multi-object plate (name substring)
+print_orientation = "auto"   # auto (from sliced file) | vertical | flat_y | flat_z
+
+[materials]            # extruder number (as in the slicer) -> material name
+1 = "TPU_95A"
+# use calibrated names like "TPU_95A@myprinter" after running calibrate.py
+
+[tendons]              # (tdcr)
+bend_direction = "auto"  # auto (from lumen) | +x | -x | +y | -y | angle in slice plane
+friction_mu = 0.1
+max_force = 30.0       # N, sweep range
+antagonist_pretension = 0.0
+tip_anchor_thickness = 2.0   # mm of material the tendon knot/crimp bears on
+knot_diameter = 2.0
+lumen_max_area = 15.0  # mm^2, larger through-holes are treated as bores
+
+[pneumatic]            # (pneumatic)
+max_pressure_kPa = 150.0
+corner_radius = 0.2    # mm, inner chamber corner radius as printed
+bend_direction = "auto"
+
+[loads]
+steps = 25
+tip_force = [0.0, 0.0] # N, constant global tip force during the sweep
+gravity = false
+base_angle_deg = 90.0  # robot pointing up (90) / horizontal (0) / down (-90)

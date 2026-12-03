@@ -1,0 +1,3 @@
+# Record of observed failures, then run: python calibrate.py failure --model <file> --load <value> --mode <mode> --tag <tag>
+# modes: layer_separation | tearing | rupture | debond | wall_layer_separation | corner_layer_separation | wall_rupture
+file,load,unit,mode,location_note,date

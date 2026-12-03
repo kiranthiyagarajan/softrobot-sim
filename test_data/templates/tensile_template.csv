@@ -1,0 +1,7 @@
+# Tensile coupon (ISO 527 / ASTM D638 type, printed with the SAME settings as the robot).
+# One file per orientation: XY = pulled along the rasters (printed flat), Z = pulled across layers (printed upright).
+# Either give strain (mm/mm) or strain_pct, plus stress_mpa (engineering: force / original area).
+# Or give force_n,extension_mm and pass --area <mm^2> --gauge <mm>. Last row = break point.
+strain,stress_mpa
+0.00,0.0
+0.02,0.5

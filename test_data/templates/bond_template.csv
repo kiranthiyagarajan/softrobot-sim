@@ -1,0 +1,3 @@
+# Multi-material butt-joint coupons: half TPU, half PLA/PETG, interface normal to the pull direction,
+# printed with the robot's settings. One row per coupon: stress at break = force / bonded area.
+bond_strength_mpa

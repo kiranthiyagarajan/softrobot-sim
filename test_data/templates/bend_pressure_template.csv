@@ -1,0 +1,3 @@
+# Pressure sweep of a printed pneumatic actuator. Tip angle = angle between base and tip tangents.
+pressure_kpa,angle_deg,direction
+0,0,load

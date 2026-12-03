@@ -1,0 +1,4 @@
+# Bend test of a printed TDCR clamped like in the config (clamp_length). Pull the tendon with a force gauge
+# or hanging weights and measure tip angle (protractor / photo). direction: load | unload (unload rows ignored).
+tendon_force_n,angle_deg,direction
+0,0,load

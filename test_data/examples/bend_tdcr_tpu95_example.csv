@@ -1,0 +1,10 @@
+# EXAMPLE synthetic data generated with modulus_scale=0.8, mu=0.18 + noise
+tendon_force_n,angle_deg,direction
+2.5,19.2,load
+5.0,37.3,load
+7.5,53.1,load
+10.0,66.8,load
+12.5,85.9,load
+15.0,100.9,load
+17.5,114.9,load
+20.0,131.8,load
