@@ -1,0 +1,8 @@
+# Python >= 3.11 (tomllib)
+numpy>=1.24
+scipy>=1.10
+matplotlib>=3.7
+Pillow>=9.0
+# optional:
+#   gmsh        - read .step files directly
+#   pyelastica  - validation/crosscheck_pyelastica.py

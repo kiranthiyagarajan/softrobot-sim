@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# generated output
+results/
+uploads/
+*.bak
+*.pkl
+
+# user data / calibrations (personal printer data)
+data/materials_user.toml
+
+# local tool settings
+.claude/settings.local.json
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# local Claude Code config
+.claude/
