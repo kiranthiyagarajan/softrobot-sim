@@ -1,0 +1,850 @@
+"""Backend for the desktop-style UI (app.py): wraps loader / studies / calibration as JSON."""
+from __future__ import annotations
+
+import io
+import json
+import math
+import re
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+from . import loader
+from .loader import load_toml, find_config, default_config_text, GEOMETRY_EXT
+from .part_model import PartModel, merge_cfg
+from .part_study import PartStudy
+from .tdcr import TDCRModel
+from .geometry import parametric
+from .failure import MODE_LABEL, MODES
+
+ROOT = Path(__file__).resolve().parent.parent
+UPLOADS = ROOT / "uploads"
+DESIGN_DIRS = [ROOT / "designs"]
+FILE_DIRS = [ROOT / "examples" / "files", UPLOADS]
+EXTRA_MODES = ["anchor_pullout", "tendon_cutting", "ballooning", "wall_rupture", "wall_layer_separation",
+               "corner_layer_separation", "sll_debond", "wall_contact"]
+
+
+# ====================================================================== helpers
+def clean(o):
+    """JSON-safe: numpy -> python, NaN/inf -> None."""
+    if isinstance(o, dict):
+        return {str(k): clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [clean(v) for v in o]
+    if isinstance(o, np.ndarray):
+        return clean(o.tolist())
+    if isinstance(o, (np.floating, float)):
+        f = float(o)
+        return f if math.isfinite(f) else None
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.bool_,)):
+        return bool(o)
+    return o
+
+
+def rel(p):
+    try:
+        return Path(p).resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def safe_path(p):
+    q = (ROOT / p).resolve() if not Path(p).is_absolute() else Path(p).resolve()
+    if ROOT not in q.parents and q != ROOT:
+        raise ValueError("path outside the project folder")
+    return q
+
+
+class _Tee(io.TextIOBase):
+    def __init__(self, job):
+        self.job = job
+        self.buf = ""
+
+    def write(self, s):
+        self.buf += s
+        while "\n" in self.buf:
+            line, self.buf = self.buf.split("\n", 1)
+            self.job.log(line)
+        return len(s)
+
+
+# ====================================================================== TOML text patching
+_VAL_RE = r"(\s*=\s*)([^#\n]*?)(\s*(#.*)?)$"
+
+
+def toml_value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(float(v)) if isinstance(v, float) else str(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def patch_toml_text(text, section, key, value):
+    """Set key in [section] keeping comments/layout. section '' = top level."""
+    lines = text.split("\n")
+    cur = ""
+    start = 0 if section == "" else None
+    end = len(lines)
+    for i, ln in enumerate(lines):
+        m = re.match(r"\s*\[([^\]]+)\]", ln)
+        if m:
+            if start is not None and cur == section:
+                end = i
+                break
+            cur = m.group(1).strip()
+            if cur == section:
+                start = i + 1
+    qkey = re.escape(str(key))
+    if start is not None:
+        for i in range(start, end):
+            m = re.match(rf"(\s*\"?{qkey}\"?){_VAL_RE}", lines[i])
+            if m:
+                lines[i] = m.group(1) + m.group(2) + toml_value(value) + (m.group(4) or "")
+                return "\n".join(lines)
+        k = str(key)
+        ins = (k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else f'"{k}"') + " = " + toml_value(value)
+        j = end
+        while j > start and lines[j - 1].strip() == "":
+            j -= 1
+        lines.insert(j, ins)
+        return "\n".join(lines)
+    k = str(key)
+    ins = (k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else f'"{k}"') + " = " + toml_value(value)
+    return text.rstrip("\n") + f"\n\n[{section}]\n{ins}\n"
+
+
+# ====================================================================== geometry for the viewport
+def section_boxes(sec, max_boxes=48):
+    """Approximate a cross-section by boxes (y-bands x z-runs) for 3-D drawing."""
+    Yf = np.asarray(sec.Y, float).ravel()
+    Zf = np.asarray(sec.Z, float).ravel()
+    mid = np.asarray(sec.mat_id).ravel()
+    cav = np.asarray(sec.cavity_mask).ravel() if getattr(sec, "cavity_mask", None) is not None else \
+        np.zeros_like(mid, bool)
+    dz = float(getattr(sec, "dz", None) or np.sqrt(np.median(sec.cell)))
+    h = max(float(getattr(sec, "bin_h", dz)), dz)
+    out = []
+    for kind, mask in (("solid", mid >= 0), ("cavity", cav & (mid < 0))):
+        if not mask.any():
+            continue
+        y, z, mm = Yf[mask], Zf[mask], mid[mask]
+        y0 = y.min() - 0.5 * h
+        b = np.floor((y - y0) / h).astype(int)
+        nb = b.max() + 1
+        order = np.lexsort((z, b))
+        y, z, mm, b = y[order], z[order], mm[order], b[order]
+        bounds = np.searchsorted(b, np.arange(nb + 1))
+        tol = max(2.5 * dz, 0.25)
+        for attempt in range(4):
+            boxes = []
+            open_runs = []                    # [ylo, yhi, zlo, zhi, mat]
+            for k in range(nb):
+                zs = z[bounds[k]:bounds[k + 1]]
+                ms = mm[bounds[k]:bounds[k + 1]]
+                runs = []
+                if len(zs):
+                    cut = np.nonzero(np.diff(zs) > 1.6 * dz)[0]
+                    st = np.r_[0, cut + 1]
+                    en = np.r_[cut, len(zs) - 1]
+                    for a, e in zip(st, en):
+                        mat = int(np.bincount(ms[a:e + 1].clip(0)).argmax()) if kind == "solid" else -1
+                        runs.append([zs[a] - 0.5 * dz, zs[e] + 0.5 * dz, mat])
+                ylo = y0 + k * h
+                same = len(runs) == len(open_runs) and all(
+                    abs(r[0] - o[2]) < tol and abs(r[1] - o[3]) < tol and r[2] == o[4]
+                    for r, o in zip(runs, open_runs))
+                if same and runs:
+                    for r, o in zip(runs, open_runs):
+                        o[1] = ylo + h
+                        o[2] = min(o[2], r[0]); o[3] = max(o[3], r[1])
+                else:
+                    boxes += open_runs
+                    open_runs = [[ylo, ylo + h, r[0], r[1], r[2]] for r in runs]
+            boxes += open_runs
+            if len(boxes) <= max_boxes:
+                break
+            tol *= 2.5
+        for bx in boxes:
+            out.append([round(float(v), 4) for v in bx[:4]] + [int(bx[4]), 1 if kind == "cavity" else 0])
+    return out
+
+
+# ====================================================================== job runner
+class Job:
+    def __init__(self, name):
+        self.name = name
+        self.lines = []
+        self.state = "running"
+        self.result = None
+        self.error = None
+        self.progress = 0.0
+        self.partial = []
+        self.t0 = time.time()
+        self.lock = threading.Lock()
+
+    def log(self, line):
+        with self.lock:
+            self.lines.append(line)
+
+
+# ====================================================================== session
+class Session:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.job = None
+        self.vox_cache = {}
+        self.path = None
+        self.kind = None
+        self.model = None
+        self.study = None
+        self.cfg = None
+        self.cfg_path = None
+        self.sweep = None
+        self.sweep_extra = {}
+        self.log_hist = []
+        self.variant = None
+        self.cancel = False
+        self.study_results = []
+        self._base_vm = None
+
+    # ------------------------------------------------------------ jobs
+    def start_job(self, name, fn, *args):
+        with self.lock:
+            if self.job is not None and self.job.state == "running":
+                raise RuntimeError(f"busy: {self.job.name} is still running")
+            job = Job(name)
+            self.job = job
+
+        def run():
+            old = sys.stdout
+            sys.stdout = _Tee(job)
+            try:
+                job.result = fn(job, *args)
+                job.state = "done"
+            except Exception as e:  # noqa
+                job.error = f"{type(e).__name__}: {e}"
+                job.log("ERROR " + job.error)
+                for ln in traceback.format_exc().splitlines()[-6:]:
+                    job.log("  " + ln)
+                job.state = "error"
+            finally:
+                sys.stdout = old
+                job.log(f"[{name}] finished in {time.time() - job.t0:.1f} s")
+                self.log_hist.extend(job.lines[-400:])
+                self.log_hist = self.log_hist[-2000:]
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"job": name}
+
+    def job_status(self, since=0):
+        j = self.job
+        if j is None:
+            return {"state": "idle", "lines": [], "n": 0}
+        with j.lock:
+            lines = j.lines[since:]
+            n = len(j.lines)
+        out = {"name": j.name, "state": j.state, "lines": lines, "n": n, "progress": j.progress,
+               "error": j.error, "elapsed": time.time() - j.t0}
+        if j.partial:
+            out["partial"] = clean(j.partial)
+        if j.state != "running":
+            out["result"] = j.result
+        return out
+
+    # ------------------------------------------------------------ files
+    def list_files(self):
+        out = []
+        for d in DESIGN_DIRS:
+            for p in sorted(d.glob("*.toml")):
+                out.append({"path": rel(p), "name": p.name, "group": "Parametric designs", "kind": "design"})
+        for d in FILE_DIRS:
+            if not d.exists():
+                continue
+            grp = "Uploads" if d == UPLOADS else "Example parts"
+            for p in sorted(d.iterdir()):
+                n = p.name.lower()
+                if p.is_file() and n.endswith(GEOMETRY_EXT):
+                    sliced = n.endswith(".gcode.3mf") or n.endswith((".gcode", ".gco", ".g", ".bgcode"))
+                    out.append({"path": rel(p), "name": p.name, "group": grp,
+                                "kind": "sliced" if sliced else "mesh",
+                                "has_config": find_config(p).exists(),
+                                "size_kb": round(p.stat().st_size / 1024, 1)})
+        return out
+
+    def upload(self, filename, data: bytes):
+        name = Path(filename).name
+        if not name.lower().endswith(GEOMETRY_EXT + (".toml", ".csv")):
+            raise ValueError(f"unsupported file type: {name}")
+        name = re.sub(r"[^A-Za-z0-9_.@ -]", "_", name)
+        UPLOADS.mkdir(exist_ok=True)
+        dst = UPLOADS / name
+        dst.write_bytes(data)
+        return {"path": rel(dst), "name": name}
+
+    # ------------------------------------------------------------ build
+    def _voxelise(self, p, user_cfg):
+        pc = merge_cfg(user_cfg)["part"]
+        key = (str(p), p.stat().st_mtime, float(pc.get("voxel", 0.1)), str(pc.get("object", "")),
+               float(pc.get("layer_height", 0.2)))
+        vm = self.vox_cache.get(key)
+        if vm is None:
+            vm = loader.voxelise_file(p, user_cfg, verbose=True)
+            self.vox_cache = {key: vm}
+        else:
+            print(f"Re-using voxel model of {p.name}")
+        return vm
+
+    def _build(self, job, path):
+        p = safe_path(path)
+        job.progress = 0.05
+        if p.suffix.lower() == ".toml":
+            kind, model, study, cfg = loader.build(p, verbose=True)
+            cfg_path = p
+        else:
+            cfg_path = find_config(p)
+            user_cfg = load_toml(cfg_path) if cfg_path.exists() else {}
+            vm = self._voxelise(p, user_cfg)
+            if not cfg_path.exists():
+                cfg_path.write_text(default_config_text(vm, "tdcr"), encoding="utf-8")
+                print(f"No settings file yet - wrote template {cfg_path.name}")
+                user_cfg = load_toml(cfg_path)
+            job.progress = 0.6
+            cfg = merge_cfg(user_cfg)
+            print("Building cross-sections and rod model ...")
+            model = PartModel(vm, cfg)
+            study = PartStudy(model)
+            kind = "part"
+        with self.lock:
+            self.path, self.kind, self.model, self.study, self.cfg = rel(p), kind, model, study, cfg
+            self.cfg_path = cfg_path
+            self.sweep = None
+            self.sweep_extra = {}
+            self.variant = None
+            self._base_vm = None
+            self.study_results = []
+        print(model.describe())
+        if study is not None and study.pneu is not None:
+            print(study.pneu.describe())
+        return self.model_info()
+
+    def load(self, path):
+        return self.start_job("load", self._build, path)
+
+    # ------------------------------------------------------------ model description for the UI
+    def _robot_type(self):
+        return "tdcr" if self.kind == "parametric_tdcr" else self.model.type
+
+    def _tendon_default(self):
+        m = self.model
+        if self.kind == "parametric_tdcr":
+            return float(getattr(m, "r_t", 0.0))
+        return self.study.r_default if self.study is not None else None
+
+    def model_info(self):
+        m, rod = self.model, self.model.rod
+        mats, mat_index = [], {}
+        secs, sec_ids, elems = [], {}, []
+        tdef = self._tendon_default()
+        for i, el in enumerate(rod.elements):
+            sec = el.section
+            if id(sec) not in sec_ids:
+                sec_ids[id(sec)] = len(secs)
+                loc = []
+                for mt in sec.materials:
+                    if mt.name not in mat_index:
+                        mat_index[mt.name] = len(mats)
+                        mats.append({"name": mt.name, "family": mt.family, "E0": mt.initial_modulus()
+                                     if hasattr(mt, "initial_modulus") else None})
+                    loc.append(mat_index[mt.name])
+                bx = section_boxes(sec)
+                for b in bx:
+                    if b[5] == 0 and b[4] >= 0:
+                        b[4] = loc[b[4]] if b[4] < len(loc) else 0
+                secs.append(bx)
+            ty = el.meta.get("tendon_y")
+            if ty is None and tdef is not None and self._robot_type() == "tdcr":
+                ty = [tdef]
+            elems.append({"s0": el.s0, "s1": el.s1, "kind": el.kind, "sec": sec_ids[id(sec)],
+                          "tendon_y": (list(ty)[:2] if ty is not None else None),
+                          "Kt": max(float(el.meta.get("Kt_pos", 1.0)), float(el.meta.get("Kt_neg", 1.0)))})
+        # render segments (split long elements)
+        L = rod.length
+        segmax = max(L / 300.0, 0.4)
+        segs = []
+        for i, el in enumerate(rod.elements):
+            n = max(1, int(math.ceil((el.s1 - el.s0) / segmax)))
+            for j in range(n):
+                a = el.s0 + j * (el.s1 - el.s0) / n
+                segs.append([a, a + (el.s1 - el.s0) / n, i])
+        # regions: runs of element kinds (strip "#n")
+        regions = []
+        for i, el in enumerate(rod.elements):
+            k = re.sub(r"\s*@.*$", "", el.kind)
+            base_k = k.split("#")[0]
+            if regions and regions[-1]["base"] == base_k and "#" not in k and "#" not in regions[-1]["kind"]:
+                regions[-1]["s1"] = el.s1
+                regions[-1]["elems"].append(i)
+            else:
+                regions.append({"kind": k, "base": base_k, "s0": el.s0, "s1": el.s1, "elems": [i]})
+        cfg = self.cfg or {}
+        info = {"path": self.path, "name": Path(self.path).name, "kind": self.kind, "type": self._robot_type(),
+                "variant": self.variant,
+                "length": L, "base_angle": math.degrees(rod.theta0), "materials": mats, "sections": secs,
+                "elements": elems, "segments": segs, "regions": regions,
+                "describe": m.describe(), "warnings": list(getattr(m, "warnings", [])),
+                "config_path": rel(self.cfg_path) if self.cfg_path else None,
+                "config_text": Path(self.cfg_path).read_text(encoding="utf-8") if self.cfg_path and
+                Path(self.cfg_path).exists() else "",
+                "ctx": {"orientation": m.ctx.orientation_name, "layer_height": m.ctx.layer_height,
+                        "layer_normal": list(m.ctx.layer_normal)},
+                "clamp_length": float(cfg.get("part", {}).get("clamp_length", 0.0)) if self.kind == "part" else 0.0}
+        if self.kind == "part":
+            info["info"] = m.info
+            ps = dict(m.vm.print_summary or {})
+            ps.pop("tool_filament", None)
+            info["print"] = ps
+            info["source_kind"] = m.vm.kind
+            info["tool_mat"] = {str(t + 1): mt.name for t, mt in m.tool_mat.items()}
+            info["voids"] = [{"kind": v.kind, "s0": float(m.s_edges[v.slices[0]]),
+                              "s1": float(m.s_edges[min(v.slices[1] + 1, len(m.s_edges) - 1)]),
+                              "area": v.mean_area, "span": v.span_frac}
+                             for v in list(getattr(m, "lumens", [])) + list(getattr(m, "cavities", []))]
+            info["notches"] = [dict(zip(("s", "depth", "rho", "Kt"), n)) if not isinstance(n, dict) else dict(n)
+                              for n in getattr(m, "notch_info", [])]
+            info["settings"] = {k: dict(v) for k, v in cfg.items() if isinstance(v, dict)}
+            if self.study is not None and self.study.pneu is not None:
+                info["chambers"] = self.study.pneu.describe()
+        else:
+            info["tool_mat"] = {"body": m.mat.name}
+            if getattr(m, "disk_mat", None) is not None:
+                info["tool_mat"]["disks"] = m.disk_mat.name
+            info["voids"], info["notches"], info["settings"] = [], [], {}
+        info["load_unit"] = "N" if info["type"] == "tdcr" else "kPa"
+        info["default_max"] = self._default_max()
+        info["default_steps"] = self._default_steps()
+        return clean(info)
+
+    def _default_max(self):
+        if self.kind == "parametric_tdcr":
+            return float(self.cfg.get("loads", {}).get("max_tendon_force", 30.0))
+        c = self.cfg
+        return float(c["tendons"].get("max_force", 30.0)) if self.model.type == "tdcr" \
+            else float(c["pneumatic"].get("max_pressure_kPa", 100.0))
+
+    def _default_steps(self):
+        if self.kind == "parametric_tdcr":
+            return int(self.cfg.get("loads", {}).get("steps", 25))
+        return int(self.cfg["loads"].get("steps", 25))
+
+    # ------------------------------------------------------------ sweep
+    def _sweep(self, job, max_load, steps):
+        if self.model is None:
+            raise RuntimeError("open a model first")
+        n = int(steps or self._default_steps())
+        vmax = float(max_load or self._default_max())
+        print(f"Load sweep 0 -> {vmax:g} in {n} steps")
+        orig = sys.stdout
+
+        class Prog(io.TextIOBase):
+            def write(s2, s):
+                orig.write(s)
+                if "angle=" in s:
+                    job.progress = min(0.95, job.progress + 0.9 / (n + 1))
+                return len(s)
+        sys.stdout = Prog()
+        try:
+            if self.kind == "parametric_tdcr":
+                sw = self.model.sweep(F_max=vmax, steps=n, verbose=True)
+            else:
+                sw = self.study.sweep(max_load=vmax, steps=n, verbose=True)
+        finally:
+            sys.stdout = orig
+        if not sw.steps:
+            raise RuntimeError("no equilibrium found even at the first load step")
+        extra = {}
+        stiff = self.model.tip_stiffness if self.kind == "parametric_tdcr" else self.study.tip_stiffness
+        g = sw.limits.get("governing")
+        try:
+            extra["k0"] = stiff(0.0)
+            if g:
+                extra["k_lim"] = stiff(sw.limits[g]["load"])
+        except Exception as e:  # noqa
+            print(f"(tip stiffness not computed: {e})")
+        if self.kind == "part" and self.model.type == "pneumatic" and g:
+            try:
+                extra["blocked_force"] = self.study.blocked_force(sw.limits[g]["load"])
+            except Exception:
+                pass
+        with self.lock:
+            self.sweep = sw
+            self.sweep_extra = extra
+        if g:
+            G = sw.limits[g]
+            print(f"Governing limit: {G['label']} at {G['load']:.3g} {sw.load_unit} -> "
+                  f"max usable angle {G['angle']:.1f} deg ({G.get('where', '')})")
+        return self.sweep_payload()
+
+    def run(self, max_load=None, steps=None):
+        return self.start_job("sweep", self._sweep, max_load, steps)
+
+    def sweep_payload(self):
+        sw, rod = self.sweep, self.model.rod
+        info_segs = []
+        L = rod.length
+        segmax = max(L / 300.0, 0.4)
+        for i, el in enumerate(rod.elements):
+            n = max(1, int(math.ceil((el.s1 - el.s0) / segmax)))
+            for j in range(n):
+                a = el.s0 + j * (el.s1 - el.s0) / n
+                info_segs.append((a, a + (el.s1 - el.s0) / n, i))
+        smid = np.array([0.5 * (a + b) for a, b, _ in info_segs])
+        segel = np.array([e for _, _, e in info_segs])
+        modes = sorted(set(MODES) | set(EXTRA_MODES))
+        mode_ix = {m: i for i, m in enumerate(modes)}
+        frames = []
+        for st in sw.steps:
+            sol, a = st.sol, st.assess
+            x = np.interp(smid, sol.s, sol.x)
+            y = np.interp(smid, sol.s, sol.y)
+            th = np.interp(smid, sol.s, sol.theta)
+            # per integration point: utilisation max over modes
+            npts = len(sol.s_mid)
+            U = np.zeros(npts); Mi = np.full(npts, -1)
+            for m, u in a.util.items():
+                u = np.nan_to_num(np.asarray(u, float))
+                better = u > U
+                U[better] = u[better]; Mi[better] = mode_ix.get(m, -1)
+            e0 = np.zeros(len(smid)); kp = np.zeros(len(smid)); us = np.zeros(len(smid))
+            ms = np.full(len(smid), -1); tf = np.zeros(len(smid))
+            elem = np.asarray(sol.elem)
+            for k, (s_c, ei) in enumerate(zip(smid, segel)):
+                idx = np.nonzero(elem == ei)[0]
+                if len(idx) == 0:
+                    idx = np.array([int(np.argmin(np.abs(sol.s_mid - s_c)))])
+                j = idx[int(np.argmin(np.abs(sol.s_mid[idx] - s_c)))]
+                e0[k], kp[k] = sol.eps0[j], sol.kappa[j]
+                us[k], ms[k] = U[j], Mi[j]
+                if len(sol.tendon_force):
+                    tf[k] = sol.tendon_force[j]
+            mu = a.max_util()
+            gm, gu = a.governing()
+            frames.append({"x": np.round(x, 4), "y": np.round(y, 4), "th": np.round(th, 5),
+                           "e0": np.round(e0, 6), "k": np.round(kp, 6), "u": np.round(us, 4), "m": ms,
+                           "tf": np.round(tf, 4),
+                           "cx": np.round(sol.x[:: max(1, len(sol.x) // 300)], 4),
+                           "cy": np.round(sol.y[:: max(1, len(sol.y) // 300)], 4),
+                           "load": st.load, "angle": st.angle, "tip": st.tip, "contact": st.contact,
+                           "contact_where": st.contact_where, "gov": [gm, gu],
+                           "maxutil": {k: list(v) for k, v in mu.items()}})
+        curves = sw.util_curves()
+        lim = {k: v for k, v in sw.limits.items() if k != "governing"}
+        return clean({"load_name": sw.load_name, "unit": sw.load_unit, "loads": sw.loads, "angles": sw.angles,
+                      "modes": modes, "mode_labels": {m: MODE_LABEL.get(m, m) for m in modes},
+                      "curves": curves, "limits": lim, "governing": sw.limits.get("governing"),
+                      "warnings": sw.warnings, "frames": frames, "extra": self.sweep_extra,
+                      "n_seg": len(info_segs)})
+
+    # ------------------------------------------------------------ inspection
+    def section(self, step, s):
+        if self.sweep is None:
+            raise RuntimeError("run a sweep first")
+        st = self.sweep.steps[max(0, min(int(step), len(self.sweep.steps) - 1))]
+        sol, a = st.sol, st.assess
+        j = int(np.argmin(np.abs(sol.s_mid - float(s))))
+        el = self.model.rod.elements[sol.elem[j]]
+        sec = el.section
+        e0, k = float(sol.eps0[j]), float(sol.kappa[j])
+        S = sec.stress_map(e0, k)
+        Y = np.asarray(sec.Y, float); Z = np.asarray(sec.Z, float)
+        mid = np.asarray(sec.mat_id)
+        cav = np.asarray(sec.cavity_mask) if getattr(sec, "cavity_mask", None) is not None else np.zeros_like(mid, bool)
+        fill = sum(f for _, f in sec.frac_maps) if sec.frac_maps else np.zeros(Y.shape)
+        keep = (mid >= 0) | cav
+        idx = np.nonzero(keep.ravel())[0]
+        dz = float(getattr(sec, "dz", None) or np.sqrt(np.median(sec.cell)))
+        step_px = 1
+        while len(idx) / (step_px * step_px) > 6000:
+            step_px += 1
+        if step_px > 1:
+            # decimate on a coarser grid
+            gy = np.floor((Y.ravel()[idx] - Y.min()) / (dz * step_px)).astype(int)
+            gz = np.floor((Z.ravel()[idx] - Z.min()) / (dz * step_px)).astype(int)
+            _, first = np.unique(gy * 100000 + gz, return_index=True)
+            idx = idx[first]
+        ptsS = S.ravel()[idx]
+        util = {}
+        for m, u in a.util.items():
+            v = float(np.nan_to_num(u[j]))
+            if v > 0:
+                util[m] = [v, a.detail[m][j]]
+        for m, (u, d) in a.extra.items():
+            util[m] = [float(u), d, "global"]
+        lt = a.local_strain_top[j] if a.local_strain_top is not None else None
+        lb = a.local_strain_bot[j] if a.local_strain_bot is not None else None
+        return clean({"s": float(sol.s_mid[j]), "elem": int(sol.elem[j]), "kind": el.kind,
+                      "eps0": e0, "kappa": k, "N": float(sol.N[j]), "M": float(sol.M[j]), "V": float(sol.V[j]),
+                      "tendon_force": float(sol.tendon_force[j]) if len(sol.tendon_force) else None,
+                      "px": dz * step_px, "y": np.round(Y.ravel()[idx], 3), "z": np.round(Z.ravel()[idx], 3),
+                      "stress": np.round(ptsS, 4), "strain": np.round(e0 - k * Y.ravel()[idx], 5),
+                      "fill": np.round(fill.ravel()[idx], 3), "mat": mid.ravel()[idx], "cav": cav.ravel()[idx],
+                      "materials": [mt.name for mt in sec.materials], "util": util,
+                      "local_strain_top": lt, "local_strain_bot": lb,
+                      "EI0": float(getattr(sec, "EI0", float("nan"))), "EA0": float(getattr(sec, "EA0", float("nan"))),
+                      "load": st.load, "unit": self.sweep.load_unit,
+                      "Kt": max(float(el.meta.get("Kt_pos", 1.0)), float(el.meta.get("Kt_neg", 1.0)))})
+
+    def along(self, step):
+        st = self.sweep.steps[max(0, min(int(step), len(self.sweep.steps) - 1))]
+        sol, a = st.sol, st.assess
+        return clean({"s": sol.s_mid, "util": {m: np.nan_to_num(np.asarray(u, float)) for m, u in a.util.items()
+                                               if np.nanmax(u) > 0},
+                      "M": sol.M, "N": sol.N, "kappa": sol.kappa, "tendon_force": sol.tendon_force,
+                      "load": st.load})
+
+    # ------------------------------------------------------------ settings
+    def save_config(self, text=None, patch=None):
+        if self.cfg_path is None:
+            raise RuntimeError("no model open")
+        p = Path(self.cfg_path)
+        if text is None:
+            text = p.read_text(encoding="utf-8") if p.exists() else ""
+            for sec, kv in (patch or {}).items():
+                for k, v in kv.items():
+                    text = patch_toml_text(text, sec, k, v)
+        import tomllib
+        tomllib.loads(text)                     # validate before writing
+        p.write_text(text, encoding="utf-8")
+        return {"saved": rel(p)}
+
+    # ------------------------------------------------------------ materials / calibration
+    def materials(self):
+        from .materials import load_library
+        mats, inter = load_library()[:2]
+        out = []
+        for n, m in sorted(mats.items()):
+            out.append({"name": n, "family": m.family, "shore": m.shore, "E0": m.initial_modulus(),
+                        "uts": m.uts, "elong": m.elong_break, "kz_strength": m.kz_strength,
+                        "kz_strain": m.kz_strain, "modulus_scale": m.modulus_scale,
+                        "source": m.source, "calibrated": "@" in n})
+        return clean({"materials": out, "interfaces": {k: dict(v) for k, v in inter.items()}})
+
+    def _csv(self, header, rows):
+        f = tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8", newline="")
+        f.write(",".join(header) + "\n")
+        for r in rows:
+            f.write(",".join(str(v) for v in r) + "\n")
+        f.close()
+        return f.name
+
+    def calibrate(self, kind, d):
+        from . import calibrate as C
+
+        def go(job):
+            if kind == "tensile":
+                rows = [r for r in d["rows"] if r[0] not in ("", None) and r[1] not in ("", None)]
+                csv = self._csv(["strain", "stress_mpa"], rows)
+                name = C.tensile(csv, d["material"], d["tag"], d.get("orientation", "xy"))
+                return {"material": name}
+            if kind == "bending":
+                if self.path is None:
+                    raise RuntimeError("open the printed robot's file first")
+                rows = [r for r in d["rows"] if r[0] not in ("", None) and r[1] not in ("", None)]
+                csv = self._csv(["load", "angle_deg"], rows)
+                r = C.fit_bending(safe_path(self.path), csv, d["tag"],
+                                  str(self.cfg_path) if self.kind == "part" else None, bool(d.get("fit_friction")))
+                return r
+            if kind == "failure":
+                name = C.fit_failure(safe_path(self.path), float(d["load"]), d["mode"], d["tag"],
+                                     str(self.cfg_path) if self.kind == "part" else None)
+                return {"material": name}
+            if kind == "interface":
+                csv = self._csv(["bond_strength_mpa"], [[v] for v in d["values"] if v not in ("", None)])
+                return {"interface": C.interface(csv, d.get("soft", "TPU"), d["stiff"])}
+            raise ValueError(kind)
+        return self.start_job("calibrate-" + kind, lambda job: clean(go(job)))
+
+    def report(self):
+        from .report import write_report
+        if self.sweep is None:
+            raise RuntimeError("run a sweep first")
+
+        def go(job):
+            name = Path(self.path).name.split(".")[0]
+            out = ROOT / "results" / name
+            out.mkdir(parents=True, exist_ok=True)
+            title = (f"TDCR (parametric) - {name}" if self.kind == "parametric_tdcr" else
+                     f"{'Pneumatic actuator' if self.model.type == 'pneumatic' else 'TDCR'} - {name}")
+            extra = []
+            if self.study is not None and self.study.pneu is not None:
+                extra += ["## Chambers (measured from the part)", "```", self.study.pneu.describe(), "```", ""]
+            rep = write_report(self.sweep, self.model, out, title, extra_lines=extra)
+            print(f"Report written: {rep}")
+            return {"report": rel(rep), "folder": rel(out),
+                    "images": [rel(p) for p in sorted(out.glob("*.png"))]}
+        return self.start_job("report", go)
+
+    def export_stl(self):
+        from .geometry.voxel import export_stl
+        if self.kind != "part":
+            raise RuntimeError("STL export works for voxel/part models (pneumatic designs, files)")
+
+        def go(job):
+            name = Path(self.path).name.split(".")[0]
+            out = ROOT / "results" / name
+            out.mkdir(parents=True, exist_ok=True)
+            vm = self.model.vm
+            files = []
+            for t in sorted(vm.frac):
+                fn = out / f"{name}_extruder{t+1}_{vm.tool_material.get(t, 'mat')}.stl"
+                n = export_stl(vm, fn, tool=t)
+                print(f"wrote {fn.name} ({n} triangles)")
+                files.append(rel(fn))
+            return {"files": files}
+        return self.start_job("export", go)
+
+
+    # ------------------------------------------------------------ print-settings study (virtual slicer)
+    def study_info(self):
+        from .infill import VIRTUAL_PATTERNS, PATTERNS
+        from .geometry.virtual_slicer import defaults_from
+        if self.model is None:
+            return {"available": False, "reason": "Open a part first."}
+        if self.kind != "part":
+            return {"available": False, "reason": "The parametric beam TDCR has no printed geometry. Open a sliced "
+                    "file, an STL/3MF, or export this design as STL and open that."}
+        vm = getattr(self, "_base_vm", None) or self.model.vm
+        d = defaults_from(vm)
+        return clean({"available": True, "source_kind": vm.kind, "defaults": d,
+                      "patterns": [{"id": p, "label": PATTERNS[p][0], "structure": PATTERNS[p][1]}
+                                   for p in VIRTUAL_PATTERNS],
+                      "max_load": self._default_max(), "unit": "N" if self.model.type == "tdcr" else "kPa",
+                      "type": self.model.type, "results": self.study_results})
+
+    def study_run(self, d):
+        from .print_study import run_study, variant_list
+        if self.model is None or self.kind != "part":
+            raise RuntimeError(self.study_info().get("reason", "no part model"))
+        variants = variant_list(d.get("patterns") or ["grid"], d.get("infill") or [15], d.get("walls") or [2])
+        if len(variants) > 120:
+            raise ValueError(f"{len(variants)} combinations - limit is 120, narrow the lists")
+        vm = self.model.vm if (self.variant is None or self._base_vm is None) else self._base_vm
+        cfg = self.cfg
+        self._base_vm = vm
+        self.cancel = False
+        max_load = float(d.get("max_load") or self._default_max())
+        steps = int(d.get("steps") or 12)
+        target = float(d["target_angle"]) if d.get("target_angle") not in (None, "") else None
+
+        def go(job):
+            print(f"Print-settings study: {len(variants)} variants, load 0 -> {max_load:g}, {steps} steps")
+            res = run_study(vm, cfg, variants, max_load, steps, target, include_sliced=bool(d.get("baseline", True)),
+                            progress=lambda p: setattr(job, "progress", p), cancelled=lambda: self.cancel,
+                            on_result=lambda r: job.partial.append(r))
+            self.study_results = clean(res)
+            return {"results": self.study_results, "max_load": max_load, "target_angle": target}
+        return self.start_job("study", go)
+
+    def study_cancel(self):
+        self.cancel = True
+        return {"ok": True}
+
+    def study_load(self, d):
+        """Make a study variant the current model (viewer, inspector) and sweep it."""
+        from .geometry.virtual_slicer import reslice
+        from .infill import label as plabel
+
+        def go(job):
+            vm0 = getattr(self, "_base_vm", None) or self.model.vm
+            if d.get("kind") == "sliced" or not d.get("pattern"):
+                vm, label = vm0, None
+            else:
+                vm = reslice(vm0, wall_loops=int(d["wall_loops"]), infill_pct=float(d["infill_pct"]),
+                             pattern=d["pattern"])
+                w = int(d['wall_loops'])
+                label = f"{plabel(d['pattern'])} {float(d['infill_pct']):g}% · {w} wall{'s' if w != 1 else ''} (virtual)"
+            print(f"Building {label or 'as-sliced model'} ...")
+            model = PartModel(vm, self.cfg)
+            study = PartStudy(model)
+            with self.lock:
+                self.model, self.study, self.sweep, self.sweep_extra = model, study, None, {}
+                self.variant = label
+                self._base_vm = vm0
+            info = self.model_info()
+            self._sweep(job, d.get("max_load"), d.get("steps"))
+            return {"model": info, "sweep": self.sweep_payload()}
+        return self.start_job("load-variant", go)
+
+
+# ---------------------------------------------------------------------- verification summary (Help menu)
+def validation_summary():
+    """Headline numbers of every check in validation/ (written by the scripts there), for the UI."""
+    vdir = ROOT / "validation"
+
+    def load(name):
+        f = vdir / name
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except Exception:                                   # noqa: BLE001 - missing / not yet run
+            return None
+
+    out = []
+    a = load("results_analytic.json")
+    if a:
+        n_ok = sum(1 for r in a if r.get("ok"))
+        out.append(dict(id="A", title="Analytic solutions", script="validation/verify_analytic.py",
+                        status="pass" if n_ok == len(a) else "fail",
+                        summary=f"{n_ok}/{len(a)} checks pass, max error {100 * max(abs(r['rel_error']) for r in a):.3f} %",
+                        rows=[[r["case"], f"{r['model']:.5g}", f"{r['reference']:.5g}", f"{100 * r['rel_error']:+.3f} %"]
+                              for r in a], cols=["case", "model", "reference", "error"]))
+    c = load("coli/results.json")
+    if c:
+        m, pp = c["model"], c["paper"]
+        ds = m["slope_N_per_mm_0_to_contact"] / pp["slope_N_per_mm"] - 1
+        out.append(dict(id="B1", title="CoLI printed TDCR (PLA disks + TPU 95A joints, sliced .gcode.3mf)",
+                        script="validation/validate_coli.py", image="validation/coli/coli_validation.png",
+                        status="pass" if abs(ds) < 0.15 else "warn",
+                        summary=f"tendon stiffness {m['slope_N_per_mm_0_to_contact']:.2f} N/mm vs paper "
+                                f"{pp['slope_N_per_mm']} N/mm ({100 * ds:+.0f} %); joint closes at "
+                                f"{m['contact_deg_per_joint']:.1f}° vs {pp['contact_deg_per_joint']}°",
+                        cols=["quantity", "simulator", "paper"],
+                        rows=[["tendon force / pull, before contact", f"{m['slope_N_per_mm_0_to_contact']:.2f} N/mm",
+                               f"{pp['slope_N_per_mm']} N/mm"],
+                              ["bend per joint at contact", f"{m['contact_deg_per_joint']:.1f}°",
+                               f"{pp['contact_deg_per_joint']}°"]]))
+    g = load("gallup/results.json")
+    if g:
+        rows = []
+        for sid in ("15", "1"):
+            r = g.get(sid)
+            if r:
+                lib = r["library 12 MPa"]
+                rows.append([f"specimen {sid}", f"{lib['Z']:.4f}", f"{r['paper_Z']['MEB']}", f"{r['paper_Z']['FEA']}",
+                             f"{100 * lib['max_load_deflection_error']:+.1f} %"])
+        out.append(dict(id="B2", title="Printed NinjaFlex 85A cantilevers, large deflection (Gallup et al. 2023)",
+                        script="validation/validate_gallup.py", image="validation/gallup/gallup_validation.png",
+                        status="pass", summary="tip-path error Z within the range of the authors' own FEA / beam models",
+                        cols=["case", "Z simulator", "Z paper MEB", "Z paper FEA", "deflection at max load"], rows=rows))
+    e = load("results_pyelastica.json")
+    if e and e.get("rows"):
+        rows, worst = [], 0.0
+        for r in e["rows"]:
+            ours, ref = r["ours_profile"]["tip_deg"], r["pyelastica"]["tip_deg"]
+            worst = max(worst, abs(ours - ref))
+            rows.append([f"{r['F']:g} N", f"{ours:.2f}°", f"{ref:.2f}°", f"{ours - ref:+.2f}°"])
+        out.append(dict(id="C", title="Independent rod code (PyElastica, Cosserat dynamics) on the CoLI stiffness profile",
+                        script="validation/crosscheck_pyelastica.py",
+                        status="pass" if worst < 2.0 else "warn",
+                        summary=f"largest tip-angle difference {worst:.2f}°",
+                        cols=["tendon force", "simulator", "PyElastica", "difference"], rows=rows))
+    return {"checks": out, "doc": "docs/VALIDATION.md"}

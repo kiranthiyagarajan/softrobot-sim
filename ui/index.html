@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SoftRobot Sim</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23f58113'/%3E%3Cpath d='M7 20 C7 12 9 7 17 5' stroke='%23151515' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <!-- ============================================================ top bar -->
+  <header id="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24"><rect width="24" height="24" rx="5" fill="#f58113"/><path d="M7 20 C7 12 9 7 17 5" stroke="#151515" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="17" cy="5" r="2" fill="#151515"/></svg>
+      <b>SoftRobot Sim</b>
+    </div>
+    <div class="menu" data-menu>
+      <button>File</button>
+      <div class="dropdown">
+        <button data-act="upload">Open / upload file… <kbd>Ctrl+O</kbd></button>
+        <button data-act="reload">Reload model <kbd>F5</kbd></button>
+        <hr>
+        <button data-act="report">Write report (Markdown + figures)</button>
+        <button data-act="stl">Export STL per material</button>
+      </div>
+    </div>
+    <div class="menu" data-menu>
+      <button>View</button>
+      <div class="dropdown">
+        <button data-act="view-reset">Reset camera <kbd>R</kbd></button>
+        <button data-act="view-front">Front (bending plane) <kbd>1</kbd></button>
+        <button data-act="view-side">Side <kbd>2</kbd></button>
+        <button data-act="view-top">Top <kbd>3</kbd></button>
+        <hr>
+        <button class="check on" data-toggle="grid">Grid</button>
+        <button class="check on" data-toggle="tendon">Tendon / chambers</button>
+        <button class="check on" data-toggle="ghost">Undeformed shape</button>
+        <button class="check" data-toggle="xray">Transparent body</button>
+        <button class="check on" data-toggle="axes">Origin axes</button>
+      </div>
+    </div>
+    <div class="menu" data-menu>
+      <button>Simulation</button>
+      <div class="dropdown">
+        <button data-act="run">Run load sweep <kbd>Ctrl+Enter</kbd></button>
+        <button data-act="play">Play / pause <kbd>Space</kbd></button>
+        <button data-act="first">First step <kbd>Home</kbd></button>
+        <button data-act="limit">Jump to governing limit <kbd>L</kbd></button>
+      </div>
+    </div>
+    <div class="menu" data-menu>
+      <button>Help</button>
+      <div class="dropdown">
+        <button data-act="help">Getting started</button>
+        <button data-act="validation">Validation &amp; accuracy…</button>
+        <button data-act="keys">Keyboard &amp; mouse <kbd>?</kbd></button>
+        <hr>
+        <button data-act="docs">User guide (docs/USER_GUIDE.md)</button>
+        <button data-act="about">About</button>
+      </div>
+    </div>
+    <div class="top-spacer"></div>
+    <div class="model-chip" id="modelChip">No model loaded</div>
+    <div class="runbox">
+      <label for="maxLoad">Max load</label>
+      <input type="number" id="maxLoad" step="any" min="0">
+      <span class="muted" id="unitLbl">N</span>
+      <label for="nSteps">Steps</label>
+      <input type="number" id="nSteps" min="2" max="200" value="25" style="width:52px">
+      <button class="btn primary" id="runBtn" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Simulate
+      </button>
+    </div>
+  </header>
+
+  <!-- ============================================================ left dock -->
+  <aside id="left" class="dock">
+    <div class="panel grow">
+      <div class="panel-title"><span class="grip">⋮⋮</span>Resource Browser<span class="sp"></span>
+        <button class="icon-btn" id="refreshFiles" title="Refresh"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
+      </div>
+      <div class="panel-body">
+        <div id="files"></div>
+        <div class="dropzone" id="dropzone">Drop a <b>.gcode.3mf</b>, .gcode, .3mf, .stl, .obj or design .toml here<br>or click to browse</div>
+        <input type="file" id="fileInput" class="hidden" accept=".3mf,.gcode,.gco,.g,.stl,.obj,.step,.stp,.toml">
+      </div>
+    </div>
+    <div class="panel" style="max-height:40%">
+      <div class="panel-title"><span class="grip">⋮⋮</span>Material Library<span class="sp"></span><span class="muted" id="matCount"></span></div>
+      <div class="panel-body matlist" id="matlist"></div>
+    </div>
+  </aside>
+  <div class="splitter" id="lsplit"></div>
+
+  <!-- ============================================================ center -->
+  <main id="center">
+    <section id="viewport">
+      <div class="vp-toolbar">
+        <button class="tool" data-act="view-reset" title="Reset camera (R)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+        <button class="tool" data-act="view-front" title="Front view (1)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14"/></svg></button>
+        <button class="tool" data-act="view-side" title="Side view (2)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8l6-4h10v12l-6 4H4z"/><path d="M14 20V8H4M14 8l6-4"/></svg></button>
+        <button class="tool" data-act="view-top" title="Top view (3)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg></button>
+        <div class="sep"></div>
+        <button class="tool on" data-toggle="tendon" title="Tendon / chambers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 21c0-8 3-14 12-17"/><circle cx="18" cy="4" r="1.5" fill="currentColor"/></svg></button>
+        <button class="tool on" data-toggle="ghost" title="Undeformed shape"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5"><path d="M12 21V3"/></svg></button>
+        <button class="tool" data-toggle="xray" title="Transparent body"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="11" height="11" opacity=".5"/><rect x="9" y="9" width="11" height="11"/></svg></button>
+        <div class="sep"></div>
+        <select class="vp-select" id="colorMode" title="Colour by">
+          <option value="util">Utilisation (failure risk)</option>
+          <option value="strain">Axial strain</option>
+          <option value="mode">Governing failure mode</option>
+          <option value="material">Material</option>
+        </select>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="vp-empty" id="vpEmpty">
+        <div class="welcome">
+          <h2>Simulate a 3-D printed soft robot</h2>
+          <p class="muted">Bending, stress, layer-line separation and tearing for TPU (and TPU + PLA/PETG) tendon-driven or pneumatic robots.</p>
+          <ol class="steps">
+            <li><b>Open a part</b>, ideally a sliced <span class="mono">.gcode.3mf</span> from Bambu Studio / OrcaSlicer: drop it on the left panel, or pick one under Resource Browser.</li>
+            <li><b>Watch it bend</b>: the load sweep runs on its own. Press ▶ or drag the timeline. Red means close to failure.</li>
+            <li><b>Click the robot</b> to look at that cross-section's stresses and failure modes.</li>
+            <li><b>Calibrate</b> using measurements from your test prints (bottom tab <i>Test-print data</i>).</li>
+          </ol>
+          <div class="quick">
+            <span class="muted">Try an example:</span>
+            <button class="btn small" data-quick="designs/tdcr_notched_tpu95.toml" title="Parametric notched TPU 95A TDCR, about 5 s">Notched TDCR</button>
+            <button class="btn small" data-quick="designs/pneunet_tpu85_pla.toml" title="TPU 85A PneuNet with a PLA strain layer, about 5 s">PneuNet actuator</button>
+            <button class="btn small" data-quick="examples/files/tdcr_tpu95.gcode.3mf" title="Sliced Bambu Studio file, about 30 s">Sliced TDCR</button>
+            <button class="btn small" data-quick="examples/files/coli_tdcr_h2d.gcode.3mf" title="Published robot (CoLI, PLA + TPU 95A), voxelises in about 3-4 min">CoLI (published)</button>
+          </div>
+          <div class="links"><a href="#" data-act-link="validation">How accurate is it?</a> · <a href="#" data-act-link="keys">Controls</a> · <a href="/docs/USER_GUIDE.md" target="_blank">User guide</a></div>
+        </div>
+      </div>
+      <div class="busy-veil" id="busy"><div class="busy-card"><div class="spinner"></div><div id="busyLbl">Working…</div><div class="muted" id="busyTime"></div></div></div>
+      <div class="hover-tip" id="hoverTip"></div>
+      <div class="world-ctrl">
+        <button class="play" id="playBtn" title="Play / pause (Space)">
+          <svg viewBox="0 0 24 24" fill="currentColor" id="playIco"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button class="tool" id="stepBack" title="Step back (←)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button class="tool" id="stepFwd" title="Step forward (→)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+        <input type="range" id="timeline" min="0" max="0" step="0.01" value="0">
+        <select class="speed" id="speed" title="Playback speed">
+          <option value="2">0.5×</option><option value="4" selected>1×</option><option value="8">2×</option><option value="16">4×</option>
+        </select>
+      </div>
+      <div class="stats" id="stats">
+        <div class="r"><span>Load</span><span id="stLoad">–</span></div>
+        <div class="r"><span>Tip angle</span><span id="stAngle">–</span></div>
+        <div class="r"><span>Tip position</span><span id="stTip">–</span></div>
+        <div class="r"><span>Max utilisation</span><span id="stUtil">–</span></div>
+        <div class="r"><span>Step</span><span id="stStep">–</span></div>
+      </div>
+    </section>
+    <div id="hsplit"></div>
+    <section id="bottom">
+      <div class="tabs" data-tabs="bottom">
+        <button class="tab active" data-tab="plots">Plotting</button>
+        <button class="tab" data-tab="console">Console</button>
+        <button class="tab" data-tab="testdata">Test-print data</button>
+        <button class="tab" data-tab="study">Print-settings study</button>
+      </div>
+      <div class="tab-page active" data-page="plots">
+        <div class="plots">
+          <div class="plot"><div class="ph"><span>Bending angle vs load</span><span id="phLA"></span></div><div class="pc"><canvas id="chLA"></canvas></div></div>
+          <div class="plot"><div class="ph"><span>Utilisation vs load (1.0 = failure)</span><span></span></div><div class="pc"><canvas id="chU"></canvas></div></div>
+          <div class="plot"><div class="ph"><span>Utilisation along the robot</span><span id="phS"></span></div><div class="pc"><canvas id="chS"></canvas></div></div>
+        </div>
+      </div>
+      <div class="tab-page" data-page="console"><div id="console"></div></div>
+      <div class="tab-page" data-page="testdata">
+        <div class="tdwrap">
+          <div class="tdnav">
+            <button class="active" data-td="bend">Bend test</button>
+            <button data-td="tensile">Tensile coupon</button>
+            <button data-td="failure">Observed failure</button>
+            <button data-td="bond">Bond test (TPU↔PLA/PETG)</button>
+            <div class="hint">Results are saved as calibrated materials (<span class="mono">name@tag</span>) in data/materials_user.toml.</div>
+          </div>
+          <div style="min-height:0;overflow:auto">
+            <!-- bend -->
+            <div class="tdpage active" data-tdp="bend">
+              <div class="tdform">
+                <div class="full muted" style="font-size:12px">Measured tip angle of the printed robot (same clamp as the settings). Fits the soft material's stiffness and, for tendon robots, friction.</div>
+                <label>Tag</label><input type="text" id="bendTag" value="myprint">
+                <label class="fricrow">Fit friction</label><label class="fricrow" style="color:var(--text)"><input type="checkbox" id="bendMu" checked> tendon friction μ</label>
+                <div class="full row-btns">
+                  <button class="btn small" data-addrow="bendTable">+ Row</button>
+                  <button class="btn small" data-import="bendTable">Import CSV…</button>
+                  <button class="btn small" data-clear="bendTable">Clear</button>
+                  <button class="btn small" id="bendExample">Example data</button>
+                </div>
+                <div class="full row-btns"><button class="btn primary" id="bendFit">Fit model to test</button></div>
+                <div class="full tdresult" id="bendRes"></div>
+              </div>
+              <div class="tablebox"><table class="dtable" id="bendTable" data-cols="load,angle_deg"><thead><tr><th id="bendLoadH">load [N]</th><th>tip angle [°]</th><th></th></tr></thead><tbody></tbody></table></div>
+            </div>
+            <!-- tensile -->
+            <div class="tdpage" data-tdp="tensile">
+              <div class="tdform">
+                <div class="full muted" style="font-size:12px">Engineering stress–strain of a coupon printed with the robot's settings. XY = pulled along rasters, Z = across layers. Last row = break.</div>
+                <label>Material</label><select id="tenMat"></select>
+                <label>Tag</label><input type="text" id="tenTag" value="myprint">
+                <label>Orientation</label><select id="tenOri"><option value="xy">XY (in-plane)</option><option value="z">Z (across layers)</option></select>
+                <div class="full row-btns">
+                  <button class="btn small" data-addrow="tenTable">+ Row</button>
+                  <button class="btn small" data-import="tenTable">Import CSV…</button>
+                  <button class="btn small" data-clear="tenTable">Clear</button>
+                </div>
+                <div class="full row-btns"><button class="btn primary" id="tenFit">Save calibrated material</button></div>
+                <div class="full tdresult" id="tenRes"></div>
+              </div>
+              <div class="tablebox"><table class="dtable" id="tenTable" data-cols="strain,stress_mpa"><thead><tr><th>strain [mm/mm]</th><th>stress [MPa]</th><th></th></tr></thead><tbody></tbody></table></div>
+            </div>
+            <!-- failure -->
+            <div class="tdpage" data-tdp="failure">
+              <div class="tdform">
+                <div class="full muted" style="font-size:12px">A printed copy of the open model failed at a known load. The matching capacity is scaled so the model fails there too.</div>
+                <label>Failure load</label><input type="number" id="failLoad" step="any">
+                <label>Mode</label><select id="failMode">
+                  <option value="layer_separation">Layer-line separation</option>
+                  <option value="tearing">Tear growth</option>
+                  <option value="rupture">Rupture (along filament)</option>
+                  <option value="debond">TPU↔PLA/PETG debond</option>
+                  <option value="wall_layer_separation">Chamber wall layer separation</option>
+                  <option value="corner_layer_separation">Chamber corner layer separation</option>
+                  <option value="wall_rupture">Chamber wall rupture</option>
+                </select>
+                <label>Tag</label><input type="text" id="failTag" value="myprint">
+                <div class="full row-btns"><button class="btn primary" id="failFit">Calibrate from failure</button></div>
+                <div class="full tdresult" id="failRes"></div>
+              </div>
+              <div></div>
+            </div>
+            <!-- bond -->
+            <div class="tdpage" data-tdp="bond">
+              <div class="tdform">
+                <div class="full muted" style="font-size:12px">Butt-joint coupons, half TPU / half PLA or PETG; strength = break force / bonded area.</div>
+                <label>Soft</label><select id="bondSoft"><option>TPU</option></select>
+                <label>Stiff</label><select id="bondStiff"><option>PLA</option><option>PETG</option></select>
+                <div class="full row-btns">
+                  <button class="btn small" data-addrow="bondTable">+ Row</button>
+                  <button class="btn small" data-clear="bondTable">Clear</button>
+                </div>
+                <div class="full row-btns"><button class="btn primary" id="bondFit">Save bond strength</button></div>
+                <div class="full tdresult" id="bondRes"></div>
+              </div>
+              <div class="tablebox"><table class="dtable" id="bondTable" data-cols="bond_strength_mpa"><thead><tr><th>bond strength [MPa]</th><th></th></tr></thead><tbody></tbody></table></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tab-page" data-page="study">
+        <div class="study">
+          <div class="study-form" id="studyForm">
+            <div class="empty-note">Open a part to compare print settings.</div>
+          </div>
+          <div class="study-table">
+            <div class="study-head"><span id="studyCount">No study yet</span><span class="sp"></span><span class="muted" id="studyHint">click a row to highlight · double-click to open it in 3-D · click a header to sort</span></div>
+            <div class="tablebox"><table class="dtable rtable" id="studyTable"><thead></thead><tbody></tbody></table></div>
+            <div class="slicer-hint" id="slicerHint"></div>
+          </div>
+          <div class="plot study-chart">
+            <div class="ph"><span class="seg mini" id="studyChartMode"><button data-m="curves" class="on">Bend curves</button><button data-m="trade">Trade-off</button></span><span id="studyChartNote"></span></div>
+            <div class="pc"><canvas id="chStudy"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div class="splitter" id="rsplit"></div>
+
+  <!-- ============================================================ right dock -->
+  <aside id="right" class="dock">
+    <div class="panel" style="flex: 0 0 38%">
+      <div class="panel-title"><span class="grip">⋮⋮</span>Entity Tree</div>
+      <div class="panel-body"><div class="tree" id="tree"><div class="empty-note">No model.</div></div></div>
+    </div>
+    <div class="panel grow">
+      <div class="tabs" data-tabs="right">
+        <button class="tab active" data-tab="inspector">Component Inspector</button>
+        <button class="tab" data-tab="settings">Settings</button>
+      </div>
+      <div class="tab-page active panel-body" data-page="inspector"><div class="insp" id="inspector"><div class="empty-note">Select a part of the robot in the 3-D view or the Entity Tree.</div></div></div>
+      <div class="tab-page panel-body" data-page="settings"><div style="padding:8px 10px" id="settings"><div class="empty-note">No model.</div></div></div>
+    </div>
+  </aside>
+
+  <!-- ============================================================ status bar -->
+  <footer id="statusbar">
+    <span class="dotst" id="stDot"></span><span id="stMsg">Ready</span>
+    <div class="prog" id="prog"><div></div></div>
+    <span class="sp"></span>
+    <span id="stRight">mm · N · kPa</span>
+  </footer>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal-veil" id="modal"><div class="modal"><div class="modal-head"><span id="modalTitle"></span><span class="sp"></span><button class="icon-btn" id="modalClose" title="Close (Esc)">✕</button></div><div class="modal-body" id="modalBody"></div></div></div>
+<input type="file" id="csvInput" class="hidden" accept=".csv,.txt">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
