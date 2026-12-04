@@ -89,8 +89,19 @@ def _parse_settings_line(line, settings):
             settings[k] = v
 
 
+def _is_file(p) -> bool:
+    """True if `p` names an existing file. G-code text is never treated as a path: on macOS/Linux
+    stat() on it raises "File name too long" instead of returning False."""
+    if isinstance(p, str) and ("\n" in p or len(p) > 1024):
+        return False
+    try:
+        return Path(p).is_file()
+    except (OSError, ValueError):
+        return False
+
+
 def read_gcode(path_or_text, name="") -> GcodeModel:
-    if isinstance(path_or_text, (str, Path)) and Path(str(path_or_text)).exists():
+    if isinstance(path_or_text, (str, Path)) and _is_file(path_or_text):
         text = Path(path_or_text).read_text(errors="replace")
         name = name or str(path_or_text)
     else:
