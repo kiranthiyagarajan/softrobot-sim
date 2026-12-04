@@ -1,9 +1,10 @@
-# Python >= 3.11 (tomllib)
-numpy>=1.24
-scipy>=1.10
-matplotlib>=3.7
-Pillow>=9.0
-pywebview>=5.0      # desktop app window (uses Edge WebView2 on Windows)
+# Python >= 3.11. Version ranges known to work (oldest and newest are both tested in CI).
+# For an exact, reproducible install use requirements-lock.txt (what setup.ps1 / setup.sh install).
+numpy>=2.1
+scipy>=1.14
+matplotlib>=3.9
+Pillow>=10.0
+pywebview>=6.0      # desktop app window (Edge WebView2 on Windows, WebKit on macOS, GTK/Qt on Linux)
 # optional:
 #   gmsh        - read .step files directly
 #   pyelastica  - validation/crosscheck_pyelastica.py

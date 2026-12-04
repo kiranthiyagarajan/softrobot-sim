@@ -52,13 +52,19 @@ simulates the part **as printed**.
 
 ## Install
 
-Pick one:
+Pick one. None of them touch your system Python's packages:
 
 | | How | Start it |
 |---|---|---|
-| **Windows, no Python** | download `SoftRobotSim.exe` from the [Releases](https://github.com/kiranthiyagarajan/softrobot-sim/releases) page | double-click it |
-| **pip** (Python 3.11+) | `pip install softrobot-sim` (from PyPI once a release is published), or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` |
-| **source** (Python 3.11+) | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then `pip install -r requirements.txt` | `python app.py` |
+| **Windows, no Python** | download `SoftRobotSim.exe` from the [Releases](https://github.com/kiranthiyagarajan/softrobot-sim/releases) page; `SoftRobotSim.exe shortcut` adds it to the desktop and Start menu | double-click it |
+| **Source checkout** (Python 3.12+), recommended for development | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then double-click **`setup.cmd`** (Windows) or run `sh setup.sh` (macOS/Linux) | the desktop / Start-menu shortcut, or `python app.py` |
+| **pipx** (Python 3.11+, any OS) | `pipx install git+https://github.com/kiranthiyagarajan/softrobot-sim` (or `pipx install softrobot-sim` once it is on PyPI) | `softrobot-sim` |
+
+The setup script makes a private environment in `.venv` with the exact package versions that were
+tested (`requirements-lock.txt`), checks it, and adds the shortcuts. `python app.py`, `simulate.py` etc.
+then always run with `.venv`, whichever Python you type them with. pipx does the same for an installed
+copy (its own environment per app). These versions are tested on Windows, macOS and Linux for every
+change, together with the oldest and the newest supported versions.
 
 The app opens in its own desktop window and works offline. **Help → Add to desktop & Start menu**
 (or `python -m softrobot_sim shortcut`) adds a shortcut, so after that you start it like any other

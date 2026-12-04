@@ -309,7 +309,10 @@ class Rod3DSolution:
 
     @property
     def twist_deg(self):
-        return math.degrees(float(np.trapz(self.u[:, 2], self.s_mid))) if len(self.s_mid) > 1 else 0.0
+        if len(self.s_mid) < 2:
+            return 0.0
+        u3, s = self.u[:, 2], self.s_mid           # trapezoid rule (np.trapz is gone in new numpy)
+        return math.degrees(float(np.sum(0.5 * (u3[1:] + u3[:-1]) * np.diff(s))))
 
 
 # ---------------------------------------------------------------------- rod

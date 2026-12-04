@@ -201,12 +201,13 @@ class Server(ThreadingHTTPServer):
 
 
 def _our_app_at(port):
-    """True if SoftRobot Sim is already serving on `port`."""
+    """The running app's /api/ping answer if SoftRobot Sim is already serving on `port`, else None."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
-            return "inbox" in json.loads(r.read().decode("utf-8") or "{}")
+            d = json.loads(r.read().decode("utf-8") or "{}")
+            return d if "inbox" in d else None
     except Exception:  # noqa
-        return False
+        return None
 
 
 def _quiet_console():
@@ -243,7 +244,8 @@ def main(argv=None):
             raise OSError("in use")
         srv = Server((a.host, a.port), Handler)
     except OSError:
-        if _our_app_at(a.port):                       # already running: reuse it
+        running = _our_app_at(a.port)
+        if running:                                   # already running: reuse it
             url = f"http://localhost:{a.port}/"
             if a.open:
                 f = Path(a.open).resolve()
@@ -256,6 +258,8 @@ def main(argv=None):
                 except Exception as e:  # noqa
                     print(f"could not send {f.name} to the running app: {e}")
             print(f"SoftRobot Sim is already running at {url}")
+            if use_window and running.get("window") and desktop.focus_window(running.get("pid")):
+                return 0                              # brought its window to the front
             if use_window:
                 desktop.open_window(url, debug=a.debug)
             elif not a.no_browser:
@@ -284,9 +288,16 @@ def main(argv=None):
         print(f"SoftRobot Sim running at {url} (close the window to quit)")
         try:
             desktop.open_window(url, debug=a.debug)
-        finally:
             srv.shutdown()
-        return 0
+            return 0
+        except Exception as e:  # noqa - e.g. Linux without GTK/Qt, Windows without WebView2
+            print(f"Could not open the app window ({type(e).__name__}: {e}); using the browser instead.")
+            webbrowser.open(url)
+            try:
+                threading.Event().wait()                  # keep serving until Ctrl+C
+            except KeyboardInterrupt:
+                pass
+            return 0
     print(f"SoftRobot Sim running at {url}  (Ctrl+C to stop)")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

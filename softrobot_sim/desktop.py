@@ -21,6 +21,7 @@ from softrobot_sim import paths
 APP_NAME = "SoftRobot Sim"
 APP_ID = "SoftRobotSim.App"            # Windows taskbar grouping / icon
 ICON = paths.UI / "icon.ico"
+WINDOW_OPEN = False                    # this process shows the app window (reported by /api/ping)
 
 
 def available() -> bool:
@@ -48,8 +49,47 @@ def open_window(url: str, debug: bool = False) -> None:
     win.events.shown += lambda: _dark_title_bar(win)
     storage = paths.WORK / "webview"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.start(private_mode=False, storage_path=str(storage), debug=debug,
-                  icon=str(ICON) if ICON.is_file() else None)
+    global WINDOW_OPEN
+    WINDOW_OPEN = True
+    try:
+        webview.start(private_mode=False, storage_path=str(storage), debug=debug,
+                      icon=str(ICON) if ICON.is_file() else None)
+    finally:
+        WINDOW_OPEN = False
+
+
+def focus_window(pid) -> bool:
+    """Bring the app window of process `pid` to the front (Windows). True if it was found."""
+    if os.name != "nt" or not pid:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(hwnd, _):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == int(pid) and user32.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                if buf.value == APP_NAME:
+                    found.append(hwnd)
+                    return False
+            return True
+
+        user32.EnumWindows(each, 0)
+        if not found:
+            return False
+        hwnd = found[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)                 # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:  # noqa
+        return False
 
 
 def _dark_title_bar(win) -> None:

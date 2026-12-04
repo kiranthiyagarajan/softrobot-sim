@@ -8,10 +8,16 @@ data, and UI improvements.
 ```powershell
 git clone https://github.com/kiranthiyagarajan/softrobot-sim.git
 cd softrobot-sim
-python -m pip install -r requirements.txt
-python -m pip install pyelastica      # optional, only for validation C
-python app.py
+.\setup.ps1                           # or setup.cmd / sh setup.sh: .venv with the locked versions
+.\.venv\Scripts\python -m pip install pyelastica      # optional, only for validation C
+python app.py                          # runs with .venv automatically
 ```
+
+**Dependencies.** `requirements-lock.txt` is the tested set (setup scripts, CI, the exe);
+`requirements.txt` and `pyproject.toml` hold the supported ranges, and `requirements-min.txt` the lower
+bounds. To move to newer versions: make a fresh venv, `pip install --upgrade -r requirements.txt`, run
+the checks below, then copy `pip freeze` into `requirements-lock.txt` (keep the Windows-only markers).
+If you need a newer feature of a library, raise its lower bound in all three files.
 
 There is no build step. Edit `ui/*.js|css|html` and reload (`python app.py --browser` is easiest while
 developing the UI: reload with F5; the app window has developer tools with `--debug`). Keep third-party
@@ -33,7 +39,10 @@ python simulate.py designs/tdcr3d_two_segment.toml --steps 6 --quiet --direction
 ```
 
 The same checks (minus CoLI) run on GitHub Actions for every push and pull request
-(`.github/workflows/build.yml`). Code lives in `softrobot_sim/`; the root scripts are thin wrappers.
+(`.github/workflows/build.yml`): locked versions on Windows, macOS and Linux, oldest versions on
+Python 3.11, newest versions (allowed to fail, as an early warning), plus the wheel and exe builds.
+Avoid NumPy/SciPy functions marked deprecated: the newest-versions job is where their removal shows
+up first. Code lives in `softrobot_sim/`; the root scripts are thin wrappers.
 Build paths from `softrobot_sim.paths` (never from `__file__`), so the pip package and the exe keep
 working.
 

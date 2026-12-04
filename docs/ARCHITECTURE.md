@@ -146,7 +146,17 @@ A planar, extensible Kirchhoff (Cosserat) rod:
   copies designs and examples into it. Always build paths from these, never from `__file__`.
 - **Entry points:** the CLI code lives in `softrobot_sim/webapp.py`, `cli_simulate.py`,
   `cli_calibrate.py`, `cli_design.py` and `slicer_hook.py`. `python -m softrobot_sim <command>` and the
-  exe dispatch to them. The root `app.py`, `simulate.py` etc. are thin wrappers.
+  exe dispatch to them. The root `app.py`, `simulate.py` etc. are thin wrappers; they first call
+  `_bootstrap.use_project_venv`, which re-runs the script with the checkout's `.venv` Python when one
+  exists (standard library only, guarded against loops by `SOFTROBOT_SIM_NO_VENV`).
+- **Dependencies:** three files. `requirements-lock.txt` is the exact tested set; the setup scripts
+  (`setup.ps1`/`setup.cmd`/`setup.sh`), CI and the exe build all install it. `requirements.txt` and
+  `pyproject.toml` hold the supported ranges; `requirements-min.txt` pins their lower bounds. CI tests
+  the lock on Windows, macOS and Linux, the minima on Python 3.11 and the newest releases (allowed to
+  fail) on 3.13/3.14.
+- **Paths are stored resolved** (`RES.resolve()`, `WORK.resolve()`): Windows can show one folder
+  under several names (8.3 short names such as the exe's unpack folder, redirected AppData), and
+  `safe_path` / `rel` compare resolved file paths against these roots.
 
 ## Desktop UI
 

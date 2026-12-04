@@ -1,8 +1,14 @@
 name: build
 
-# Tests on every push / pull request. On a version tag (git tag v0.2.0 && git push --tags):
-# builds the Windows .exe and the pip wheel, attaches both to a GitHub release, and publishes the
-# wheel to PyPI (needs a PyPI "trusted publisher" for this repository, see docs/USER_GUIDE.md).
+# Every push / pull request:
+#   test     the locked versions (requirements-lock.txt) on Windows, macOS and Linux
+#   oldest   the minimum versions (requirements-min.txt) on Python 3.11
+#   latest   the newest releases of every dependency (early warning; allowed to fail)
+#   wheel    builds the pip package and runs it outside the repository
+#   windows-exe  builds SoftRobotSim.exe with packaging/build_windows.ps1 and smoke-tests it
+# On a version tag (git tag v0.3.0 && git push --tags): attaches the exe and the wheel to a GitHub
+# release, and publishes the wheel to PyPI if the repository variable PUBLISH_PYPI is "true" (needs a
+# PyPI trusted publisher for this repository, see docs/USER_GUIDE.md).
 on:
   push:
     branches: [main]
@@ -15,36 +21,78 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, locked)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: python -m pip install -r requirements-lock.txt
       - name: Analytic verification suite
         run: python validation/verify_analytic.py
-      - name: Smoke test (planar, 3-D, inverse design)
+      - name: Smoke test (planar, 3-D, inverse design, sliced file)
         run: |
           python simulate.py designs/tdcr_notched_tpu95.toml --steps 6 --quiet --creep --out results/ci_2d
           python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --direction 30 --out results/ci_3d
           python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 90 --budget 8 --out results/ci_opt
+          python simulate.py examples/files/tdcr_tpu95.gcode.3mf --steps 4 --quiet --out results/ci_gcode
+
+  oldest:
+    name: test (Python 3.11, oldest versions)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements-min.txt
+      - run: python validation/verify_analytic.py
+      - run: python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
+
+  latest:
+    name: test (Python ${{ matrix.python }}, newest versions)
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.14" }
+          - { os: windows-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade -r requirements.txt
+      - run: python -m pip freeze
+      - run: python validation/verify_analytic.py
+      - run: python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
 
   wheel:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install build
+      - run: python -m pip install build==1.6.1
       - run: python -m build
-      - name: Install the wheel and run it outside the repository
+      - name: Install the wheel in a clean venv and run it outside the repository
         run: |
-          python -m venv /tmp/v && /tmp/v/bin/pip install dist/*.whl
+          python -m venv /tmp/v
+          /tmp/v/bin/pip install dist/*.whl -c requirements-lock.txt
           cd /tmp && /tmp/v/bin/python -m softrobot_sim paths
           cd /tmp && /tmp/v/bin/softrobot-simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out /tmp/smoke
+          test -f /tmp/smoke/report.md
       - uses: actions/upload-artifact@v4
         with:
           name: wheel
@@ -54,20 +102,13 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt pyinstaller
-      - run: python -m PyInstaller --noconfirm --clean packaging/softrobot_sim.spec
-      - name: Smoke test
+      - name: Build and smoke-test SoftRobotSim.exe
         shell: pwsh
-        run: |
-          # windowed exe: wait for it explicitly and check its exit code and output
-          $p = Start-Process dist\SoftRobotSim.exe -Wait -PassThru -NoNewWindow `
-               -ArgumentList "simulate", "designs\tdcr_notched_tpu95.toml", "--steps", "4", "--quiet", "--out", "build\smoke"
-          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
-          if (-not (Get-ChildItem build\smoke -Recurse -Filter *.md)) { throw "no report written" }
+        run: ./packaging/build_windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: SoftRobotSim-windows
@@ -75,7 +116,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheel, windows-exe]
+    needs: [wheel, windows-exe, oldest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,13 +126,14 @@ jobs:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
           files: |
             artifacts/SoftRobotSim-windows/SoftRobotSim.exe
             artifacts/wheel/*
 
   pypi:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheel]
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_PYPI == 'true'
+    needs: [release]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

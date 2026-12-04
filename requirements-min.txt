@@ -1,0 +1,7 @@
+# The oldest supported versions (the lower bounds in requirements.txt / pyproject.toml), on the oldest
+# supported Python (3.11). CI installs exactly these to prove the lower bounds are real.
+numpy==2.1.3
+scipy==1.14.1
+matplotlib==3.9.4
+Pillow==10.4.0
+pywebview==6.0

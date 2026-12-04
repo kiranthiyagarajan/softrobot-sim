@@ -1,10 +1,14 @@
-"""SoftRobot Sim - desktop-style UI in your browser (python app.py).
+"""SoftRobot Sim - the desktop app (python app.py).
 
 Thin wrapper kept so that `python app.py ...` works in a source checkout.
 The code lives in softrobot_sim.webapp (installed command: softrobot-sim). Run with -h for options.
 """
 import sys
+from pathlib import Path
 
+from softrobot_sim._bootstrap import use_project_venv
+
+use_project_venv(__file__, Path(__file__).resolve().parent)        # use .venv if setup made one
 from softrobot_sim.webapp import main
 
 if __name__ == "__main__":

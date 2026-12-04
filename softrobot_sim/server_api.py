@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 import re
 import sys
 import tempfile
@@ -326,8 +327,10 @@ class Session:
 
     def ping(self):
         j = self.job
+        from softrobot_sim import desktop
         return {"inbox": dict(self.inbox), "model": self.path,
-                "job": None if j is None else {"name": j.name, "state": j.state}}
+                "job": None if j is None else {"name": j.name, "state": j.state},
+                "pid": os.getpid(), "window": desktop.WINDOW_OPEN}
 
     def import_file(self, src, source="watch", name=None):
         """Copy a file from outside the project into uploads/ (keeping its settings file) and announce it."""

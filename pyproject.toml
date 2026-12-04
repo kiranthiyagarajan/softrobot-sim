@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,14 +7,21 @@ name = "softrobot-sim"
 dynamic = ["version"]
 description = "Design analysis for 3-D printed TPU soft robots (tendon-driven and pneumatic) straight from the sliced file: bending, failure, fatigue, creep, 3-D multi-segment, inverse design."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "kiranthiyagarajan" }]
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "Pillow>=9.0", "pywebview>=5.0"]
+dependencies = ["numpy>=2.1", "scipy>=1.14", "matplotlib>=3.9", "Pillow>=10.0", "pywebview>=6.0"]
 keywords = ["soft robotics", "continuum robot", "TDCR", "TPU", "3D printing", "Cosserat rod", "FDM", "simulation"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: MacOS X",
+    "Environment :: X11 Applications",
     "Operating System :: OS Independent",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering",

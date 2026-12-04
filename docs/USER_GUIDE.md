@@ -25,15 +25,31 @@ target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 
 ## 1. Install and start
 
-Three ways, same program:
+Three ways, same program. None of them install anything into your system Python:
 
 | | Install | Start | Command line |
 |---|---|---|---|
-| Windows exe | download `SoftRobotSim.exe` from the GitHub Releases page | double-click (or the desktop / Start-menu shortcut) | `SoftRobotSim.exe simulate …`, `… design …`, `… calibrate …`, `… hook …` |
-| pip | `pip install softrobot-sim` (once published on PyPI) or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` | `softrobot-simulate`, `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook` |
-| source | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, `cd softrobot-sim`, `python -m pip install -r requirements.txt` | `python app.py`, or the desktop / Start-menu shortcut | `python simulate.py`, `design_opt.py`, `calibrate.py`, `tools/slicer_postprocess.py` |
+| Windows exe | download `SoftRobotSim.exe` from the GitHub Releases page (nothing else needed) | double-click; `SoftRobotSim.exe shortcut` adds desktop / Start-menu shortcuts | `SoftRobotSim.exe simulate …`, `… design …`, `… calibrate …`, `… hook …` |
+| source (Python 3.12+) | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then **`setup.cmd`** (Windows, double-click) or `sh setup.sh` (macOS/Linux) | desktop / Start-menu shortcut, or `python app.py` | `python simulate.py`, `design_opt.py`, `calibrate.py`, `tools/slicer_postprocess.py` |
+| pipx (Python 3.11+) | `pipx install git+https://github.com/kiranthiyagarajan/softrobot-sim` (`pipx install softrobot-sim` once on PyPI) | `softrobot-sim` | `softrobot-simulate`, `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook` |
 
-pip and source need Python **3.11 or newer**. `python -m softrobot_sim <command>` also works.
+`python -m softrobot_sim <command>` also works everywhere.
+
+**Dependencies.** The packages the simulator needs (numpy, scipy, matplotlib, Pillow, pywebview) are
+kept apart from the rest of your computer:
+
+- `setup.cmd` / `setup.ps1` / `setup.sh` create `.venv` in the checkout and install
+  `requirements-lock.txt`, the exact versions that were tested. Run it again any time (it brings `.venv`
+  back to the lock file); `setup.ps1 -Recreate` / `sh setup.sh --recreate` rebuilds it, e.g. after
+  moving the folder or installing a new Python. The root scripts (`app.py`, `simulate.py`, …) re-run
+  themselves with `.venv`'s Python when `.venv` exists, so typing `python app.py` with any Python uses
+  the tested versions (set `SOFTROBOT_SIM_NO_VENV=1` to turn that off).
+- pipx gives an installed copy its own environment. Plain `pip install` also works inside a venv you
+  manage yourself (`pip install -c requirements-lock.txt ...` pins the tested versions).
+- `requirements.txt` / `pyproject.toml` hold the supported ranges (numpy ≥ 2.1, scipy ≥ 1.14,
+  matplotlib ≥ 3.9, Pillow ≥ 10, pywebview ≥ 6; Python ≥ 3.11). GitHub Actions tests the locked set on
+  Windows, macOS and Linux, the oldest versions (`requirements-min.txt`) on Python 3.11, and the newest
+  releases on Python 3.13/3.14, for every change.
 
 **Where files go.** In a source checkout everything stays in the repository folder. The exe and the pip
 package keep your results, uploads, calibrated materials and editable copies of the example designs
@@ -43,12 +59,14 @@ elsewhere (set `SOFTROBOT_SIM_HOME` to choose another). `softrobot-sim paths` (o
 `designs/tdcr_notched_tpu95.toml` are looked up in the workspace when they don't exist in the current
 folder. The pip package leaves out the 26 MB CoLI example; download it from the repository if you need it.
 
-**Building them yourself.** `python -m build` makes the wheel and sdist (from `pyproject.toml`);
-`packaging\build_windows.ps1` makes `dist\SoftRobotSim.exe` with PyInstaller. The GitHub workflow
-`.github/workflows/build.yml` runs the tests on every push and, for a tag `v*`, builds both, attaches
-them to a GitHub release and publishes the wheel to PyPI. PyPI publishing needs a one-time
-"trusted publisher" entry on pypi.org (project `softrobot-sim`, this repository, workflow `build.yml`,
-environment `pypi`).
+**Building them yourself.** `packaging\build_windows.ps1` makes `dist\SoftRobotSim.exe` in its own
+environment `build\venv` (lock file + PyInstaller) and smoke-tests it. `python -m build` makes the wheel
+and sdist from `pyproject.toml`. The GitHub workflow `.github/workflows/build.yml` does both for every
+push; for a tag `v*` (`git tag v0.3.0`, `git push --tags`) it attaches the exe and the wheel to a GitHub
+release. Publishing to PyPI is off until you set it up once: add a "trusted publisher" on pypi.org
+(project `softrobot-sim`, this repository, workflow `build.yml`, environment `pypi`), then set the
+repository variable `PUBLISH_PYPI` to `true` (GitHub → Settings → Secrets and variables → Actions →
+Variables).
 
 **It is a desktop app.** It opens in its own window (with its own taskbar icon); close the window to
 quit. No internet connection is needed: Three.js, Chart.js and the fonts are bundled in `ui/vendor/`.

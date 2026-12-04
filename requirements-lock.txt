@@ -1,0 +1,27 @@
+# Exact, tested versions (Python 3.12 or newer). The setup scripts install these into .venv, CI tests
+# them on Windows, macOS and Linux, and the Windows .exe is built from them.
+#   setup.ps1 / setup.sh   (or: python -m pip install -r requirements-lock.txt)
+# To update: install the newest versions into a fresh venv (pip install -r requirements.txt --upgrade),
+# run validation/verify_analytic.py and the smoke tests, then copy `pip freeze` here (keep the markers).
+# requirements.txt holds the looser ranges used by pip installs of the package.
+bottle==0.13.5
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+numpy==2.5.5
+packaging==26.4
+pillow==13.0.0
+proxy_tools==0.1.0
+pyparsing==3.3.3
+python-dateutil==4.0.0
+pywebview==6.2.1
+scipy==1.18.1
+typing_extensions==4.16.0
+tzdata==2026.6
+# Windows only (pywebview uses .NET to host Edge WebView2)
+cffi==2.1.1 ; sys_platform == "win32"
+clr_loader==0.3.1 ; sys_platform == "win32"
+pycparser==3.12 ; sys_platform == "win32"
+pythonnet==3.2.1 ; sys_platform == "win32"

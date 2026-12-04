@@ -38,7 +38,18 @@ def _work_dir():
     return Path(base) / "SoftRobotSim"
 
 
+# Store fully resolved paths. Windows can show one folder under different names (8.3 short names such
+# as C:/Users/MYPC~1/..., which is where the exe unpacks; redirected or virtualised AppData), while
+# Path.resolve() on a file always returns the long, real name. Comparing that with an unresolved root
+# would wrongly reject files inside it.
+RES = RES.resolve()
 WORK = _work_dir()
+if WORK != RES:
+    try:
+        WORK.mkdir(parents=True, exist_ok=True)        # exists before resolving: the real location
+    except OSError:
+        pass
+WORK = WORK.resolve()
 
 UI = RES / "ui"
 DATA = RES / "data"
