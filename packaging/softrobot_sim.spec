@@ -53,6 +53,30 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+if LINUX:
+    # PyInstaller's Qt hooks bring in most of Qt (the whole QML tree, 3-D, multimedia, speech, charts
+    # ...), which more than quadruples the AppImage. The window only needs Qt WebEngine (+ Widgets,
+    # Network, WebChannel, PrintSupport and the Quick/Qml/Positioning libraries WebEngine links to).
+    unused = ("Quick3D|Multimedia|SpatialAudio|TextToSpeech|VirtualKeyboard|3D|Charts|DataVisualization|"
+              "Graphs|Location|Sensors|Designer|Bluetooth|Nfc|SerialPort|SerialBus|RemoteObjects|Scxml|"
+              "StateMachine|Test|Sql|Help|UiTools|HttpServer|Protobuf|Grpc|ShaderTools|Lottie|"
+              "QuickTest|QuickControls2|QuickDialogs2|QuickTemplates2|QuickTimeline|QuickParticles|"
+              "QuickShapes|QuickVectorImage|LabsAnimation|LabsFolderListModel|LabsPlatform|LabsQmlModels|"
+              "LabsSettings|LabsSharedImage|LabsWavefrontMesh|Pdf|WebView|WebSockets")
+    drop = re.compile(
+        r"PySide6/Qt/(qml|translations/(?!qtwebengine)|plugins/(multimedia|sceneparsers|geometryloaders|"
+        r"renderers|renderplugins|texttospeech|virtualkeyboard|sensors|qmltooling|designer|sqldrivers|"
+        r"position|canbus|assetimporters|scxmldatamodel|help|qmllint|qmlls|webview))"
+        r"|(libQt6|PySide6/Qt)(" + unused + r")[\w]*\.")
+
+    def keep(entry):
+        return not drop.search(entry[0].replace("\\", "/"))
+
+    n0 = len(a.binaries) + len(a.datas)
+    a.binaries = [e for e in a.binaries if keep(e)]
+    a.datas = [e for e in a.datas if keep(e)]
+    print(f"Linux: left out {n0 - len(a.binaries) - len(a.datas)} unused Qt files")
 pyz = PYZ(a.pure)
 icon = str(root / "ui" / "icon.ico") if WIN else (str(root / "packaging" / "icons" / "icon.icns") if MAC else None)
 

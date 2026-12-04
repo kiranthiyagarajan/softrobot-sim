@@ -35,8 +35,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -57,8 +57,8 @@ jobs:
     name: test (Python 3.11, oldest versions)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements-min.txt
@@ -76,8 +76,8 @@ jobs:
           - { os: windows-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --upgrade -r requirements.txt
@@ -89,8 +89,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python -m pip install build==1.6.1
@@ -102,7 +102,7 @@ jobs:
           cd /tmp && /tmp/v/bin/python -m softrobot_sim paths
           cd /tmp && /tmp/v/bin/softrobot-simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out /tmp/smoke
           test -f /tmp/smoke/report.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel
           path: dist/*
@@ -111,8 +111,8 @@ jobs:
     name: package (Windows installer + portable)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Inno Setup
@@ -140,7 +140,7 @@ jobs:
         run: |
           python packaging/ci_gui_check.py (Get-ChildItem dist\*-Windows-Portable.exe).FullName
           if ($LASTEXITCODE -ne 0) { throw "portable exe did not start" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
@@ -158,8 +158,8 @@ jobs:
           - { os: macos-15-intel, arch: x86_64, optional: true }     # while GitHub offers Intel Macs
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build
@@ -172,7 +172,7 @@ jobs:
           cp -R "/tmp/srs/SoftRobot Sim.app" /tmp/
           hdiutil detach /tmp/srs
           python packaging/ci_gui_check.py "/tmp/SoftRobot Sim.app/Contents/MacOS/SoftRobotSim"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-${{ matrix.arch }}
           path: dist/*.dmg
@@ -181,8 +181,8 @@ jobs:
     name: package (Linux AppImage)
     runs-on: ubuntu-22.04          # oldest glibc we support: the AppImage runs on this and newer
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install the X11 libraries to bundle
@@ -209,7 +209,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq xvfb >/dev/null || true
           python packaging/ci_run.py "Linux start diagnostics" bash packaging/ci_linux_diag.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*.AppImage
@@ -221,7 +221,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: The tag must match the version in the code
         run: |
           v=$(python3 -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('softrobot_sim/__init__.py').read()).group(1))")
@@ -229,10 +229,10 @@ jobs:
             echo "::error title=Version mismatch::tag ${GITHUB_REF_NAME} but softrobot_sim/__init__.py says $v (the app would always report an update)"
             exit 1
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
           files: |
@@ -249,7 +249,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wheel
           path: dist

@@ -37,7 +37,8 @@ if [ -n "$QXPA" ] && [ -n "$QXCB" ]; then
         libxcb-*|libxkbcommon*) [ -e "$QTLIB/$name" ] || { cp -L "$path" "$QTLIB/$name"; echo "  + $name"; } ;;
       esac
     done
-  MISSING=$({ LD_LIBRARY_PATH="$QTLIB" ldd "$QXPA" "$QXCB" || true; } | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+  MISSING=$({ LD_LIBRARY_PATH="$QTLIB" ldd "$QXPA" "$QXCB" || true; } | awk '/not found/ && $1 !~ /^lib(EGL|GL|GLX|OpenGL|gbm|drm)\./ {print $1}' | sort -u | tr '\n' ' ')
+  # (graphics-driver libraries are left out on purpose: they must come from the user's own drivers)
   if [ -n "$MISSING" ]; then     # the start test below shows whether the window still opens
     echo "::warning title=Linux bundle::Qt's X11 plugin needs libraries not installed on the build machine: $MISSING"
   fi
