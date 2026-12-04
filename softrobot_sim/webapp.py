@@ -100,6 +100,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.ping())
             if p == "/api/validation":
                 return self._json(validation_summary())
+            if p == "/api/update":
+                from softrobot_sim import updates
+                return self._json(updates.status())
         except Exception as e:  # noqa
             return self._err(e)
         # static

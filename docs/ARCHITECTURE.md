@@ -154,6 +154,15 @@ A planar, extensible Kirchhoff (Cosserat) rod:
   `pyproject.toml` hold the supported ranges; `requirements-min.txt` pins their lower bounds. CI tests
   the lock on Windows, macOS and Linux, the minima on Python 3.11 and the newest releases (allowed to
   fail) on 3.13/3.14.
+- **Desktop downloads** (`packaging/`): one PyInstaller spec (`softrobot_sim.spec`) builds a folder
+  app per OS (and the one-file portable exe on Windows); `windows/SoftRobotSim.iss` (Inno Setup) turns
+  the folder into a per-user installer, `build_macos.sh` wraps the `.app` (ad-hoc signed) in a `.dmg`,
+  `build_linux.sh` wraps the folder plus bundled Qt WebEngine (PySide6, LGPL) in an AppImage. On Linux
+  the window uses pywebview's Qt backend with Chromium's sandbox off (local page only; the sandbox
+  needs user namespaces that AppImages often don't get), and the AppImage adds a menu entry under
+  `~/.local/share`. `updates.py` asks the GitHub releases API once per start and the UI shows a link.
+  CI (`build.yml`) builds every download, installs/starts each one with `ci_gui_check.py` (window
+  open, example simulated through the inbox), and attaches them to the release on a `v*` tag.
 - **Paths are stored resolved** (`RES.resolve()`, `WORK.resolve()`): Windows can show one folder
   under several names (8.3 short names such as the exe's unpack folder, redirected AppData), and
   `safe_path` / `rel` compare resolved file paths against these roots.

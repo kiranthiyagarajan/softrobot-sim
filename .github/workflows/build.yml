@@ -1,14 +1,18 @@
 name: build
 
 # Every push / pull request:
-#   test     the locked versions (requirements-lock.txt) on Windows, macOS and Linux
-#   oldest   the minimum versions (requirements-min.txt) on Python 3.11
-#   latest   the newest releases of every dependency (early warning; allowed to fail)
-#   wheel    builds the pip package and runs it outside the repository
-#   windows-exe  builds SoftRobotSim.exe with packaging/build_windows.ps1 and smoke-tests it
-# On a version tag (git tag v0.3.0 && git push --tags): attaches the exe and the wheel to a GitHub
-# release, and publishes the wheel to PyPI if the repository variable PUBLISH_PYPI is "true" (needs a
-# PyPI trusted publisher for this repository, see docs/USER_GUIDE.md).
+#   test      locked versions (requirements-lock.txt) on Windows, macOS and Linux
+#   oldest    minimum versions (requirements-min.txt) on Python 3.11
+#   latest    newest releases of every dependency (early warning; allowed to fail)
+#   wheel     the pip package, installed and run outside the repository
+#   windows   installer + portable exe; the installer is installed silently, started, and uninstalled
+#   macos     .dmg for Apple Silicon (and Intel while GitHub offers Intel Macs); the app is started
+#   linux     AppImage, started under a virtual display
+# Every desktop build is started and must open its window and simulate an example (ci_gui_check.py).
+# The downloads of each run are under "Artifacts" on the run page (signed-in GitHub users).
+# On a version tag (git tag v0.3.0 && git push --tags): a GitHub release with all downloads; the wheel
+# also goes to PyPI if the repository variable PUBLISH_PYPI is "true" (needs a PyPI trusted publisher).
+# Failures are repeated as annotations (packaging/ci_run.py), readable without signing in.
 on:
   push:
     branches: [main]
@@ -18,6 +22,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  PYTHONUTF8: "1"
 
 jobs:
   test:
@@ -36,13 +43,15 @@ jobs:
           cache-dependency-path: requirements-lock.txt
       - run: python -m pip install -r requirements-lock.txt
       - name: Analytic verification suite
-        run: python validation/verify_analytic.py
+        run: python packaging/ci_run.py "analytic suite (${{ matrix.os }})" python validation/verify_analytic.py
       - name: Smoke test (planar, 3-D, inverse design, sliced file)
+        shell: bash
         run: |
-          python simulate.py designs/tdcr_notched_tpu95.toml --steps 6 --quiet --creep --out results/ci_2d
-          python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --direction 30 --out results/ci_3d
-          python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 90 --budget 8 --out results/ci_opt
-          python simulate.py examples/files/tdcr_tpu95.gcode.3mf --steps 4 --quiet --out results/ci_gcode
+          set -e
+          python packaging/ci_run.py "smoke 2-D" python simulate.py designs/tdcr_notched_tpu95.toml --steps 6 --quiet --creep --out results/ci_2d
+          python packaging/ci_run.py "smoke 3-D" python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --direction 30 --out results/ci_3d
+          python packaging/ci_run.py "smoke design" python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 90 --budget 8 --out results/ci_opt
+          python packaging/ci_run.py "smoke gcode" python simulate.py examples/files/tdcr_tpu95.gcode.3mf --steps 4 --quiet --out results/ci_gcode
 
   oldest:
     name: test (Python 3.11, oldest versions)
@@ -53,8 +62,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements-min.txt
-      - run: python validation/verify_analytic.py
-      - run: python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
+      - run: python packaging/ci_run.py "analytic suite (oldest)" python validation/verify_analytic.py
+      - run: python packaging/ci_run.py "smoke 3-D (oldest)" python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
 
   latest:
     name: test (Python ${{ matrix.python }}, newest versions)
@@ -73,8 +82,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --upgrade -r requirements.txt
       - run: python -m pip freeze
-      - run: python validation/verify_analytic.py
-      - run: python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
+      - run: python packaging/ci_run.py "analytic suite (newest, ${{ matrix.python }})" python validation/verify_analytic.py
+      - run: python packaging/ci_run.py "smoke 3-D (newest)" python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --out results/ci_3d
 
   wheel:
     needs: test
@@ -98,7 +107,8 @@ jobs:
           name: wheel
           path: dist/*
 
-  windows-exe:
+  windows:
+    name: package (Windows installer + portable)
     needs: test
     runs-on: windows-latest
     steps:
@@ -106,17 +116,96 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Build and smoke-test SoftRobotSim.exe
+      - name: Inno Setup
         shell: pwsh
-        run: ./packaging/build_windows.ps1
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+      - name: Build
+        run: python packaging/ci_run.py "Windows build" pwsh -NoProfile -File packaging/build_windows.ps1
+      - name: Install silently, start, uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist\*-Windows-Setup.exe).FullName
+          $dir = "$env:RUNNER_TEMP\SoftRobotSimInstall"
+          $p = Start-Process $setup -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/DIR=$dir", "/TASKS=desktopicon"
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\SoftRobotSim.exe")) { throw "not installed" }
+          python packaging/ci_gui_check.py "$dir\SoftRobotSim.exe"
+          if ($LASTEXITCODE -ne 0) { throw "installed app did not start" }
+          $u = Start-Process "$dir\unins000.exe" -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
+          Start-Sleep 5
+          if (Test-Path "$dir\SoftRobotSim.exe") { throw "uninstall left the app behind" }
+          Write-Host "install / start / uninstall OK"
+      - name: Start the portable exe
+        shell: pwsh
+        run: |
+          python packaging/ci_gui_check.py (Get-ChildItem dist\*-Windows-Portable.exe).FullName
+          if ($LASTEXITCODE -ne 0) { throw "portable exe did not start" }
       - uses: actions/upload-artifact@v4
         with:
-          name: SoftRobotSim-windows
-          path: dist/SoftRobotSim.exe
+          name: windows
+          path: |
+            dist/*-Windows-Setup.exe
+            dist/*-Windows-Portable.exe
+
+  macos:
+    name: package (macOS ${{ matrix.arch }})
+    needs: test
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, arch: arm64, optional: false }
+          - { os: macos-15-intel, arch: x86_64, optional: true }     # while GitHub offers Intel Macs
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: python packaging/ci_run.py "macOS build (${{ matrix.arch }})" bash packaging/build_macos.sh
+        env:
+          PYTHON: python
+      - name: Start the app from the disk image
+        run: |
+          hdiutil attach dist/*.dmg -nobrowse -mountpoint /tmp/srs
+          cp -R "/tmp/srs/SoftRobot Sim.app" /tmp/
+          hdiutil detach /tmp/srs
+          python packaging/ci_gui_check.py "/tmp/SoftRobot Sim.app/Contents/MacOS/SoftRobotSim"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.dmg
+
+  linux:
+    name: package (Linux AppImage)
+    needs: test
+    runs-on: ubuntu-22.04          # oldest glibc we support: the AppImage runs on this and newer
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: python packaging/ci_run.py "Linux build" bash packaging/build_linux.sh
+        env:
+          PYTHON: python
+      - name: Start the AppImage under a virtual display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1 libnss3 \
+            libxcomposite1 libxdamage1 libxrandr2 libxtst6 libxkbfile1 libasound2 libfontconfig1 libdbus-1-3 >/dev/null
+          xvfb-run -a python packaging/ci_gui_check.py env APPIMAGE_EXTRACT_AND_RUN=1 dist/SoftRobotSim-*-Linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.AppImage
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [wheel, windows-exe, oldest]
+    needs: [wheel, windows, macos, linux, oldest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -128,7 +217,9 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            artifacts/SoftRobotSim-windows/SoftRobotSim.exe
+            artifacts/windows/*
+            artifacts/macos-*/*
+            artifacts/linux/*
             artifacts/wheel/*
 
   pypi:

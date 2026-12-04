@@ -25,7 +25,24 @@ target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 
 ## 1. Install and start
 
-Three ways, same program. None of them install anything into your system Python:
+**Most people: download the app** from the [latest release](https://github.com/kiranthiyagarajan/softrobot-sim/releases/latest). Nothing else is needed:
+
+| System | File | Install | First launch |
+|---|---|---|---|
+| Windows 10/11 (64-bit) | `…-Windows-Setup.exe` | run it; per-user, no admin rights; Start menu, desktop shortcut, uninstaller in *Installed apps* | *Windows protected your PC* → **More info** → **Run anyway** (once) |
+| Windows, no install | `…-Windows-Portable.exe` | none; run it from anywhere (a USB stick works) | same as above |
+| macOS 11+ (Apple Silicon; Intel build when available) | `…-macOS-arm64.dmg` | open, drag **SoftRobot Sim** to **Applications** | after the warning: **System Settings → Privacy & Security → Open Anyway** (once) |
+| Linux x86-64, glibc 2.35+ | `…-Linux-x86_64.AppImage` | `chmod +x` (or *Allow executing* in file properties), double-click | adds itself to the applications menu |
+
+The first-launch prompts appear because the downloads are not code-signed (that needs paid
+certificates); they appear once per download. The app checks GitHub for a newer release when it
+starts (an anonymous request) and shows *Update available* in the status bar; nothing is downloaded
+automatically. `SOFTROBOT_SIM_NO_UPDATE_CHECK=1` turns that off. Uninstalling keeps your workspace.
+On Linux the window uses the bundled Qt WebEngine; if it cannot start (very minimal systems), the app
+opens in your web browser instead.
+
+For development, or to use the command-line tools from Python, the other ways below run the same
+program. None of them install anything into your system Python:
 
 | | Install | Start | Command line |
 |---|---|---|---|
@@ -59,8 +76,10 @@ elsewhere (set `SOFTROBOT_SIM_HOME` to choose another). `softrobot-sim paths` (o
 `designs/tdcr_notched_tpu95.toml` are looked up in the workspace when they don't exist in the current
 folder. The pip package leaves out the 26 MB CoLI example; download it from the repository if you need it.
 
-**Building them yourself.** `packaging\build_windows.ps1` makes `dist\SoftRobotSim.exe` in its own
-environment `build\venv` (lock file + PyInstaller) and smoke-tests it. `python -m build` makes the wheel
+**Building them yourself.** Each script builds in its own environment `build/venv` (lock file +
+PyInstaller) and smoke-tests the result: `packaging\build_windows.ps1` (installer with Inno Setup 6 if
+installed, plus the portable exe), `packaging/build_macos.sh` (`.dmg`, on a Mac), and
+`packaging/build_linux.sh` (AppImage, on Linux; build on the oldest distribution you want to support). `python -m build` makes the wheel
 and sdist from `pyproject.toml`. The GitHub workflow `.github/workflows/build.yml` does both for every
 push; for a tag `v*` (`git tag v0.3.0`, `git push --tags`) it attaches the exe and the wheel to a GitHub
 release. Publishing to PyPI is off until you set it up once: add a "trusted publisher" on pypi.org

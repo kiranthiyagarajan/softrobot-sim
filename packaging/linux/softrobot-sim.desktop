@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SoftRobot Sim
+GenericName=Soft robot simulator
+Comment=Design analysis for 3-D printed soft robots
+Exec=SoftRobotSim %f
+Icon=softrobot-sim
+Terminal=false
+Categories=Science;Engineering;
+Keywords=soft robot;TDCR;TPU;3D printing;simulation;
+StartupWMClass=SoftRobotSim

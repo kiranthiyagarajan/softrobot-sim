@@ -42,6 +42,11 @@ def open_window(url: str, debug: bool = False) -> None:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except Exception:  # noqa
             pass
+    gui = None
+    if sys.platform.startswith("linux"):
+        gui = _linux_gui()
+        if paths.MODE == "frozen":
+            integrate_linux_menu()
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True     # reports / docs open in the browser
     win = webview.create_window(APP_NAME, url, width=1480, height=920, min_size=(1000, 640),
@@ -52,10 +57,61 @@ def open_window(url: str, debug: bool = False) -> None:
     global WINDOW_OPEN
     WINDOW_OPEN = True
     try:
-        webview.start(private_mode=False, storage_path=str(storage), debug=debug,
-                      icon=str(ICON) if ICON.is_file() else None)
+        icon = LINUX_ICON if sys.platform.startswith("linux") else ICON     # Qt/GTK want a PNG
+        webview.start(gui=gui, private_mode=False, storage_path=str(storage), debug=debug,
+                      icon=str(icon) if icon.is_file() else None)
     finally:
         WINDOW_OPEN = False
+
+
+LINUX_ICON = paths.UI / "icon.png"
+
+
+def _linux_gui():
+    """Qt (bundled in the AppImage) if available, else let pywebview pick GTK."""
+    try:
+        import qtpy  # noqa: F401
+    except Exception:  # noqa
+        return None
+    if paths.MODE == "frozen":
+        # The window only shows this app's own local page (127.0.0.1). Chromium's sandbox needs
+        # unprivileged user namespaces, which several distributions (e.g. Ubuntu 24.04+) block for
+        # programs outside the package manager, so it would refuse to start inside an AppImage.
+        os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+    return "qt"
+
+
+def integrate_linux_menu() -> None:
+    """AppImage: add SoftRobot Sim to the desktop's application menu (and keep it pointing at the
+    AppImage if the file is moved). Nothing outside ~/.local/share is touched."""
+    appimage = os.environ.get("APPIMAGE")
+    if not appimage:
+        return
+    try:
+        share = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        icons = share / "icons" / "hicolor" / "256x256" / "apps"
+        apps = share / "applications"
+        icons.mkdir(parents=True, exist_ok=True)
+        apps.mkdir(parents=True, exist_ok=True)
+        icon = icons / "softrobot-sim.png"
+        if LINUX_ICON.is_file() and not icon.exists():
+            icon.write_bytes(LINUX_ICON.read_bytes())
+        entry = "\n".join([
+            "[Desktop Entry]",
+            "Type=Application",
+            "Name=SoftRobot Sim",
+            "Comment=Design analysis for 3-D printed soft robots",
+            f'Exec="{appimage}" %f',
+            "Icon=softrobot-sim",
+            "Terminal=false",
+            "Categories=Science;Engineering;",
+            "StartupWMClass=SoftRobotSim",
+        ]) + "\n"
+        f = apps / "softrobot-sim.desktop"
+        if not f.exists() or f.read_text(encoding="utf-8") != entry:
+            f.write_text(entry, encoding="utf-8")
+    except Exception:  # noqa - a menu entry is a convenience only
+        pass
 
 
 def focus_window(pid) -> bool:

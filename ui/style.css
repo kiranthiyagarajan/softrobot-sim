@@ -55,6 +55,8 @@ input, select, textarea, button { font: inherit; color: inherit; }
 #right { grid-area: right; }
 #statusbar { grid-area: status; }
 .splitter { background: var(--border); cursor: col-resize; }
+#stUpdate { color: var(--accent); margin-right: 12px; text-decoration: none; }
+#stUpdate:hover { text-decoration: underline; }
 .splitter:hover, .splitter.drag { background: var(--accent); }
 #lsplit { grid-area: lsplit; }
 #rsplit { grid-area: rsplit; }

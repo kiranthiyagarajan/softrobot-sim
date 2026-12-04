@@ -34,6 +34,8 @@ def _work_dir():
         return Path(env).expanduser().resolve()
     if MODE == "source":
         return RES
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "SoftRobotSim"
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")
     return Path(base) / "SoftRobotSim"
 

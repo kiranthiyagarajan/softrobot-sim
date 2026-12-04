@@ -1743,6 +1743,23 @@ async function boot() {
     else S.inboxSeen = pg.inbox ? pg.inbox.version : 0;
   } catch (e) { /* older server */ }
   setInterval(pollInbox, 2000);
+  checkUpdate();
+}
+// installed app: a newer release on GitHub -> a link in the status bar (nothing is downloaded)
+async function checkUpdate(tries = 0) {
+  try {
+    const u = await api("/api/update");
+    if (!u.enabled) return;
+    if (!u.checked && tries < 10) { setTimeout(() => checkUpdate(tries + 1), 3000); return; }
+    if (u.newer) {
+      const a = $("#stUpdate");
+      a.textContent = `Update available: v${u.latest}`;
+      a.title = `You have v${u.current}. Open the download page`;
+      a.classList.remove("hidden");
+      a.onclick = (e) => { e.preventDefault(); window.open(u.url, "_blank"); };
+      logLine(`A newer version (v${u.latest}) is available: ${u.url}`);
+    }
+  } catch (e) { /* offline or older server */ }
 }
 async function takeInbox(ib) {
   S.inboxSeen = ib.version;

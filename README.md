@@ -52,25 +52,43 @@ simulates the part **as printed**.
 
 ## Install
 
-Pick one. None of them touch your system Python's packages:
+### Download the app (no Python needed)
+
+From the **[latest release](https://github.com/kiranthiyagarajan/softrobot-sim/releases/latest)**:
+
+| System | Download | Install |
+|---|---|---|
+| **Windows 10/11** | `SoftRobotSim-…-Windows-Setup.exe` | Run it and click through. No administrator rights needed. Adds a Start-menu entry, a desktop shortcut and an uninstaller. (`…-Windows-Portable.exe` runs without installing.) |
+| **macOS 11+**, Apple Silicon | `SoftRobotSim-…-macOS-arm64.dmg` | Open it and drag **SoftRobot Sim** to **Applications**. (Intel Macs: `…-macOS-x86_64.dmg` when available.) |
+| **Linux** (Ubuntu 22.04+, Debian 12+, Fedora 36+ …) | `SoftRobotSim-…-Linux-x86_64.AppImage` | Make it executable (file properties → *Allow executing*, or `chmod +x`), then double-click it. It adds itself to the applications menu. |
+
+Everything (Python, the solver libraries, the window) is inside the download, it works offline, and
+it tells you in the status bar when a newer version is out.
+
+**First launch only:** the downloads are not code-signed yet, so the system asks once:
+- Windows: *"Windows protected your PC"* → **More info** → **Run anyway**.
+- macOS: *"SoftRobot Sim can't be opened / Apple could not verify…"* → click **Done**, then
+  **System Settings → Privacy & Security** → scroll down → **Open Anyway** (macOS 15+; on older
+  versions right-click the app → **Open**).
+
+Your results, uploads and calibrated materials are kept in `%LOCALAPPDATA%\SoftRobotSim` (Windows),
+`~/Library/Application Support/SoftRobotSim` (macOS) or `~/.local/share/SoftRobotSim` (Linux), and
+survive updates and uninstalling.
+
+### Run from source (for development)
 
 | | How | Start it |
 |---|---|---|
-| **Windows, no Python** | download `SoftRobotSim.exe` from the [Releases](https://github.com/kiranthiyagarajan/softrobot-sim/releases) page; `SoftRobotSim.exe shortcut` adds it to the desktop and Start menu | double-click it |
-| **Source checkout** (Python 3.12+), recommended for development | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then double-click **`setup.cmd`** (Windows) or run `sh setup.sh` (macOS/Linux) | the desktop / Start-menu shortcut, or `python app.py` |
+| **Source checkout** (Python 3.12+) | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then double-click **`setup.cmd`** (Windows) or run `sh setup.sh` (macOS/Linux) | the desktop / Start-menu shortcut, or `python app.py` |
 | **pipx** (Python 3.11+, any OS) | `pipx install git+https://github.com/kiranthiyagarajan/softrobot-sim` (or `pipx install softrobot-sim` once it is on PyPI) | `softrobot-sim` |
 
 The setup script makes a private environment in `.venv` with the exact package versions that were
-tested (`requirements-lock.txt`), checks it, and adds the shortcuts. `python app.py`, `simulate.py` etc.
-then always run with `.venv`, whichever Python you type them with. pipx does the same for an installed
-copy (its own environment per app). These versions are tested on Windows, macOS and Linux for every
-change, together with the oldest and the newest supported versions.
+tested (`requirements-lock.txt`), checks it, and adds the shortcuts; `python app.py`, `simulate.py`
+etc. then always run with `.venv`. Neither way touches your system Python's packages. These versions
+are tested on Windows, macOS and Linux for every change, with the oldest and newest supported versions.
 
-The app opens in its own desktop window and works offline. **Help → Add to desktop & Start menu**
-(or `python -m softrobot_sim shortcut`) adds a shortcut, so after that you start it like any other
-program. Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto the left panel.
-`--browser` opens it in your web browser instead. With the exe or pip, your results, uploads and calibrated materials are kept in
-`%LOCALAPPDATA%\SoftRobotSim` (`~/.local/share/SoftRobotSim` on Linux/macOS).
+Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto the left panel.
+`--browser` opens the app in your web browser instead of its own window.
 
 Command line (source checkout shown; the installed commands are `softrobot-simulate`,
 `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook`, or `SoftRobotSim.exe simulate ...`):
