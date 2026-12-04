@@ -20,6 +20,27 @@ build/venv/bin/python -m pip install --disable-pip-version-check -q -r requireme
   "pyinstaller==$PYINSTALLER_VERSION" "PySide6==$PYSIDE_VERSION" "qtpy==$QTPY_VERSION"
 build/venv/bin/python -m PyInstaller --noconfirm --clean --log-level WARN packaging/softrobot_sim.spec
 
+# Qt 6's X11 plugin needs the small xcb helper libraries (libxcb-cursor, -icccm, -image, -keysyms,
+# -render-util ...), which many desktops do not have. Copy them next to the Qt libraries (the plugin's
+# rpath) so the window opens without the user installing anything. They must be installed on the
+# build machine (CI: apt-get install libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
+# libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 ...).
+echo "Bundling the X11 libraries Qt needs ..."
+QTLIB=$(dirname "$(find dist/SoftRobotSim -name 'libQt6XcbQpa.so.6' | head -1)")
+QXCB=$(find dist/SoftRobotSim -path '*platforms/libqxcb.so' | head -1)
+ldd "$QTLIB/libQt6XcbQpa.so.6" "$QXCB" | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | sort -u |
+  while read -r name path; do
+    case "$name" in
+      libxcb-*|libxkbcommon*) [ -e "$QTLIB/$name" ] || { cp -L "$path" "$QTLIB/$name"; echo "  + $name"; } ;;
+    esac
+  done
+MISSING=$(LD_LIBRARY_PATH="$QTLIB" ldd "$QTLIB/libQt6XcbQpa.so.6" "$QXCB" | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+if [ -n "$MISSING" ]; then
+  echo "Qt's X11 plugin needs libraries that are not installed on this build machine: $MISSING"
+  echo "Install them (Debian/Ubuntu: the matching libxcb-* / libxkbcommon-x11-0 packages) and build again."
+  exit 1
+fi
+
 echo "Smoke test (folder build) ..."
 rm -rf build/smoke
 dist/SoftRobotSim/SoftRobotSim simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out build/smoke

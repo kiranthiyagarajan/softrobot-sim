@@ -67,9 +67,13 @@ def main():
                         f"(exit code {p.poll()}, ping {state})", out.read())
         print(f"window open after {time.time() - t0:.0f} s")
         get("/api/inbox", {"path": "designs/tdcr_notched_tpu95.toml", "source": "ci"})
-        t1 = time.time()
-        while time.time() - t1 < 180:
-            s = get("/api/ping")
+        t1, s = time.time(), {}
+        while time.time() - t1 < 300:
+            try:
+                s = get("/api/ping", timeout=10)
+            except Exception:  # noqa  (busy simulating; ask again)
+                time.sleep(2)
+                continue
             job = s.get("job") or {}
             if ((s.get("model") or "").endswith("tdcr_notched_tpu95.toml")
                     and job.get("name") == "sweep" and job.get("state") == "done"):
@@ -78,7 +82,9 @@ def main():
                 return 0 if frames else fail("sweep returned no frames", "")
             time.sleep(1)
         out.seek(0)
-        return fail("the window did not load/simulate the example", out.read())
+        last = {k: s.get(k) for k in ("model", "job", "inbox") if k in s}
+        return fail(f"the window did not load/simulate the example in 300 s; last state {last}",
+                    out.read())
     finally:
         stop(p)
 
