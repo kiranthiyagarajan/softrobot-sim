@@ -14,6 +14,7 @@ import time
 
 import numpy as np
 
+from . import progress as prog
 from .part_model import PartModel
 from .part_study import PartStudy
 from .analysis import run_sweep, find_limits, interp_load_for_angle
@@ -68,6 +69,38 @@ def _mass(vm, tool_mat):
     return g, sum(vol.values())
 
 
+def _same(x):
+    return x
+
+
+def _study_job(ctx, job):
+    """One study variant: (index, kind, label, variant settings) -> result record."""
+    vm, cfg, max_load, steps, target_angle, material_overrides, base_settings = ctx
+    i, kind, lbl, v = job
+    t0 = time.time()
+    rec = {"id": i, "kind": kind, "label": lbl}
+    if v:
+        rec.update(pattern=v["pattern"], pattern_label=pattern_label(v["pattern"]), infill_pct=v["infill_pct"],
+                   wall_loops=v["wall_loops"])
+    else:
+        rec.update(pattern=base_settings["pattern"], pattern_label=pattern_label(base_settings["pattern"]),
+                   infill_pct=base_settings["infill_pct"] if vm.kind == "gcode" else None,
+                   wall_loops=base_settings["wall_loops"] if vm.kind == "gcode" else None)
+    try:
+        vmi = vm if v is None else reslice(vm, wall_loops=v["wall_loops"], infill_pct=v["infill_pct"],
+                                           pattern=v["pattern"])
+        pm = PartModel(vmi, cfg, material_overrides=material_overrides)
+        rec.update(_evaluate(pm, max_load, steps, target_angle))
+        rec["mass_g"], rec["volume_mm3"] = _mass(vmi, pm.tool_mat)
+        rec["eta"] = pm.info.get("infill", {}).get("eta", 1.0)
+        fs = [el.section.EI0 for el in pm.elements]
+        rec["EI_min"] = float(np.min(fs))
+    except Exception as e:  # noqa
+        rec.update(ok=False, message=f"{type(e).__name__}: {e}")
+    rec["seconds"] = round(time.time() - t0, 1)
+    return rec
+
+
 def run_study(vm, cfg, variants, max_load, steps=12, target_angle=None, include_sliced=True,
               material_overrides=None, progress=None, cancelled=lambda: False, on_result=None):
     """Simulate every variant. Returns list of result dicts (also passed to on_result as they finish)."""
@@ -86,38 +119,35 @@ def run_study(vm, cfg, variants, max_load, steps=12, target_angle=None, include_
         w = v['wall_loops']
         jobs.append(("variant", f"{pattern_label(v['pattern'])} {v['infill_pct']:g}% · {w} wall{'s' if w != 1 else ''}", v))
     n = len(jobs)
-    for i, (kind, lbl, v) in enumerate(jobs):
-        if cancelled():
-            print("Study stopped.")
-            break
-        t0 = time.time()
-        rec = {"id": i, "kind": kind, "label": lbl}
-        if v:
-            rec.update(pattern=v["pattern"], pattern_label=pattern_label(v["pattern"]), infill_pct=v["infill_pct"],
-                       wall_loops=v["wall_loops"])
-        else:
-            rec.update(pattern=base_settings["pattern"], pattern_label=pattern_label(base_settings["pattern"]),
-                       infill_pct=base_settings["infill_pct"] if vm.kind == "gcode" else None,
-                       wall_loops=base_settings["wall_loops"] if vm.kind == "gcode" else None)
-        try:
-            vmi = vm if v is None else reslice(vm, wall_loops=v["wall_loops"], infill_pct=v["infill_pct"],
-                                               pattern=v["pattern"])
-            pm = PartModel(vmi, cfg, material_overrides=material_overrides)
-            rec.update(_evaluate(pm, max_load, steps, target_angle))
-            rec["mass_g"], rec["volume_mm3"] = _mass(vmi, pm.tool_mat)
-            rec["eta"] = pm.info.get("infill", {}).get("eta", 1.0)
-            fs = [el.section.EI0 for el in pm.elements]
-            rec["EI_min"] = float(np.min(fs))
-        except Exception as e:  # noqa
-            rec.update(ok=False, message=f"{type(e).__name__}: {e}")
-        rec["seconds"] = round(time.time() - t0, 1)
-        results.append(rec)
-        msg = (f"[{i+1}/{n}] {lbl}: " + (f"limit {rec['gov_label']} at {rec['limit_load']:.3g} {rec['unit']} "
-                                         f"-> {rec['limit_angle']:.1f} deg, {rec['mass_g']:.2f} g"
-                                         if rec.get("ok") else f"failed ({rec.get('message')})"))
+    from . import parallel
+    import pickle
+    ctx = (vm, cfg, max_load, steps, target_angle, material_overrides, base_settings)
+    try:                       # every worker gets its own copy of the voxel model: fewer for big prints
+        size = len(pickle.dumps(vm, protocol=pickle.HIGHEST_PROTOCOL))
+        max_w = max(1, int(2.0e9 // max(6 * size, 1)))
+    except Exception:  # noqa
+        max_w = 1
+
+    def arrived(i, rec):
+        msg = (f"[{i+1}/{n}] {rec['label']}: " + (f"limit {rec['gov_label']} at {rec['limit_load']:.3g} {rec['unit']} "
+                                                  f"-> {rec['limit_angle']:.1f} deg, {rec['mass_g']:.2f} g"
+                                                  if rec.get("ok") else f"failed ({rec.get('message')})"))
         print(msg)
         if progress:
-            progress((i + 1) / n)
+            progress(len([r for r in got if r is not None]) / n)
         if on_result:
             on_result(rec)
+
+    got = [None] * n
+
+    def keep(i, rec):
+        got[i] = rec
+        arrived(i, rec)
+
+    out = parallel.map_items(_study_job, [(i, kind, lbl, v) for i, (kind, lbl, v) in enumerate(jobs)],
+                             context=ctx, setup=(_same, (ctx,)), label="Variant", cancelled=cancelled,
+                             on_result=keep, max_workers=max_w)
+    if cancelled():
+        print("Study stopped.")
+    results = [r for r in out if r is not None]
     return results

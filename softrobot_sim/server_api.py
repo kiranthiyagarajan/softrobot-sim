@@ -24,6 +24,7 @@ from .geometry import parametric
 from .failure import MODE_LABEL, MODES
 
 from . import paths
+from . import progress as prog
 ROOT = paths.WORK                     # writable workspace (= the repository in a source checkout)
 UPLOADS = paths.UPLOADS
 RESULTS = paths.RESULTS
@@ -202,7 +203,8 @@ class Job:
         self.state = "running"
         self.result = None
         self.error = None
-        self.progress = 0.0
+        self.progress = 0.0           # 0..1, or None while the length of the current stage is unknown
+        self.phase = ""               # what is happening now (shown under the progress bar)
         self.partial = []
         self.t0 = time.time()
         self.lock = threading.Lock()
@@ -210,6 +212,12 @@ class Job:
     def log(self, line):
         with self.lock:
             self.lines.append(line)
+
+    def report(self, frac, label):
+        """progress.listen() target."""
+        self.progress = frac
+        if label:
+            self.phase = label
 
 
 # ====================================================================== session
@@ -249,7 +257,9 @@ class Session:
             old = sys.stdout
             sys.stdout = _Tee(job)
             try:
-                job.result = fn(job, *args)
+                with prog.listen(job.report):
+                    job.result = fn(job, *args)
+                job.progress = 1.0
                 job.state = "done"
             except Exception as e:  # noqa
                 job.error = f"{type(e).__name__}: {e}"
@@ -274,7 +284,7 @@ class Session:
             lines = j.lines[since:]
             n = len(j.lines)
         out = {"name": j.name, "state": j.state, "lines": lines, "n": n, "progress": j.progress,
-               "error": j.error, "elapsed": time.time() - j.t0}
+               "phase": j.phase, "error": j.error, "elapsed": time.time() - j.t0}
         if j.partial:
             out["partial"] = clean(j.partial)
         if j.state != "running":
@@ -361,23 +371,26 @@ class Session:
 
     def _build(self, job, path):
         p = safe_path(path)
-        job.progress = 0.05
         if p.suffix.lower() == ".toml":
-            kind, model, study, cfg = loader.build(p, verbose=True)
+            with prog.stage(0.0, 1.0, "Building the model from the design file"):
+                kind, model, study, cfg = loader.build(p, verbose=True)
             cfg_path = p
         else:
             cfg_path = find_config(p)
             user_cfg = load_toml(cfg_path) if cfg_path.exists() else {}
-            vm = self._voxelise(p, user_cfg)
+            with prog.stage(0.0, 0.6, "Reading the file"):
+                vm = self._voxelise(p, user_cfg)
             if not cfg_path.exists():
                 cfg_path.write_text(default_config_text(vm, "tdcr"), encoding="utf-8")
                 print(f"No settings file yet - wrote template {cfg_path.name}")
                 user_cfg = load_toml(cfg_path)
-            job.progress = 0.6
             cfg = merge_cfg(user_cfg)
             print("Building cross-sections and rod model ...")
             from .part3d import build_part_models
-            model, study = build_part_models(PartModel(vm, cfg))
+            with prog.stage(0.6, 0.9, "Building cross-sections"):
+                pm = PartModel(vm, cfg)
+            with prog.stage(0.9, 1.0, "Building the rod model"):
+                model, study = build_part_models(pm)
             kind = "part"
         with self.lock:
             self.path, self.kind, self.model, self.study, self.cfg = rel(p), kind, model, study, cfg
@@ -560,16 +573,7 @@ class Session:
         n = int(steps or self._default_steps())
         vmax = float(max_load or self._default_max())
         print(f"Load sweep 0 -> {vmax:g} in {n} steps")
-        orig = sys.stdout
-
-        class Prog(io.TextIOBase):
-            def write(s2, s):
-                orig.write(s)
-                if "angle=" in s:
-                    job.progress = min(0.95, job.progress + 0.9 / (n + 1))
-                return len(s)
-        sys.stdout = Prog()
-        try:
+        with prog.stage(0.0, 0.85, "Sweeping loads"):
             if self.is3d:
                 o = self.run_opts = dict(opts or {})
                 seg = o.get("segment")
@@ -583,8 +587,6 @@ class Session:
                 sw = self.model.sweep(F_max=vmax, steps=n, verbose=True)
             else:
                 sw = self.study.sweep(max_load=vmax, steps=n, verbose=True)
-        finally:
-            sys.stdout = orig
         if not sw.steps:
             raise RuntimeError("no equilibrium found even at the first load step")
         extra = {}
@@ -596,9 +598,11 @@ class Session:
             stiff = self.model.tip_stiffness if self.kind == "parametric_tdcr" else self.study.tip_stiffness
         g = sw.limits.get("governing")
         try:
-            extra["k0"] = stiff(0.0)
+            with prog.stage(0.85, 0.93, "Tip stiffness, unloaded"):
+                extra["k0"] = stiff(0.0)
             if g:
-                extra["k_lim"] = stiff(sw.limits[g]["load"])
+                with prog.stage(0.93, 1.0, "Tip stiffness at the limit"):
+                    extra["k_lim"] = stiff(sw.limits[g]["load"])
         except Exception as e:  # noqa
             print(f"(tip stiffness not computed: {e})")
         if self.kind == "part" and self.model.type == "pneumatic" and g:
@@ -1053,7 +1057,10 @@ class Session:
                 return C.fit_fatigue(safe_path(self.path), float(d["load"]), float(d["cycles"]), d["tag"],
                                      str(self.cfg_path) if self.kind == "part" else None)
             raise ValueError(kind)
-        return self.start_job("calibrate-" + kind, lambda job: clean(go(job)))
+        def run(job):
+            with prog.stage(0.0, 1.0, f"Fitting {kind} calibration", indeterminate=True):
+                return clean(go(job))
+        return self.start_job("calibrate-" + kind, run)
 
     # ------------------------------------------------------------ creep / workspace / inverse design
     def _held(self, load):
@@ -1092,7 +1099,7 @@ class Session:
                 r = creep_response(rod, solve, [t], ev)[0]
                 r["label"] = lb
                 rows.append(r)
-                job.progress = (k + 1) / len(HOLD_TIMES)
+                prog.step(k + 1, len(HOLD_TIMES), f"Creep after {lb}")
                 print(f"  after {lb:>7}: " + (f"{r['angle']:.1f} deg, max util {r.get('util', float('nan')):.2f}"
                                               if r["ok"] else "no equilibrium"))
             a0 = rows[0]["angle"] if rows and rows[0]["ok"] else None
@@ -1112,10 +1119,16 @@ class Session:
         pl = float(d.get("payload") if d.get("payload") not in (None, "") else
                    self.cfg.get("loads", {}).get("payload_g", 0.0))
 
+        self.cancel = False
+
         def go(job):
             print(f"Workspace: {n} samples" + (f", payload {pl:g} g" if pl else ""))
-            ws = self.model.workspace(samples=n, payload_g=pl, progress=lambda p: setattr(job, "progress", p),
-                                      log=print)
+            from . import parallel
+            # worker processes rebuild the model from its file (a study variant exists only here: one core)
+            setup = (parallel.rebuild_model, (str(safe_path(self.path)), None, None)) if self.variant is None else None
+            with prog.stage(0.0, 0.97, f"Workspace: {n} poses"):
+                ws = self.model.workspace(samples=n, payload_g=pl, log=print, setup=setup,
+                                          cancelled=lambda: self.cancel)
             name = Path(self.path).name.split(".")[0]
             out = RESULTS / name
             out.mkdir(parents=True, exist_ok=True)
@@ -1147,12 +1160,8 @@ class Session:
             if self.kind == "parametric_tdcr":
                 budget = int(d.get("budget") or 45)
                 n_init = max(6, budget * 4 // 9)
-                cnt = [0]
-
-                def prog(p):
-                    job.progress = p
                 res = optimize_geometry(self.cfg, targets, n_init=n_init, n_refine=budget - n_init - 1,
-                                        progress=prog, log=print, cancelled=lambda: self.cancel)
+                                        log=print, cancelled=lambda: self.cancel)
                 name = Path(self.path).name.split(".")[0].replace("_optimized", "")
                 UPLOADS.mkdir(exist_ok=True)
                 opt = UPLOADS / f"{name}_optimized.toml"
@@ -1168,7 +1177,6 @@ class Session:
                                      patterns=d.get("patterns") or ("grid", "gyroid", "honeycomb"),
                                      infill_pcts=[float(x) for x in (d.get("infill") or (10, 20, 35, 60))],
                                      wall_loops=[int(x) for x in (d.get("walls") or (1, 2, 3))],
-                                     progress=lambda p: setattr(job, "progress", p),
                                      cancelled=lambda: self.cancel, log=print)
                 res["file"] = None
             else:
@@ -1198,7 +1206,8 @@ class Session:
             extra = []
             if self.study is not None and self.study.pneu is not None:
                 extra += ["## Chambers (measured from the part)", "```", self.study.pneu.describe(), "```", ""]
-            rep = write_report(self.sweep, self.model, out, title, extra_lines=extra)
+            with prog.stage(0.0, 1.0, "Drawing figures and writing the report", indeterminate=True):
+                rep = write_report(self.sweep, self.model, out, title, extra_lines=extra)
             print(f"Report written: {rep}")
             return {"report": rel(rep), "folder": rel(out),
                     "images": [rel(p) for p in sorted(out.glob("*.png"))]}
@@ -1215,7 +1224,7 @@ class Session:
             out.mkdir(parents=True, exist_ok=True)
             vm = self.model.vm
             files = []
-            for t in sorted(vm.frac):
+            for t in prog.each(sorted(vm.frac), lambda i, n: f"Writing STL {i + 1} of {n}"):
                 fn = out / f"{name}_extruder{t+1}_{vm.tool_material.get(t, 'mat')}.stl"
                 n = export_stl(vm, fn, tool=t)
                 print(f"wrote {fn.name} ({n} triangles)")
@@ -1259,8 +1268,7 @@ class Session:
         def go(job):
             print(f"Print-settings study: {len(variants)} variants, load 0 -> {max_load:g}, {steps} steps")
             res = run_study(vm, cfg, variants, max_load, steps, target, include_sliced=bool(d.get("baseline", True)),
-                            progress=lambda p: setattr(job, "progress", p), cancelled=lambda: self.cancel,
-                            on_result=lambda r: job.partial.append(r))
+                            cancelled=lambda: self.cancel, on_result=lambda r: job.partial.append(r))
             self.study_results = clean(res)
             return {"results": self.study_results, "max_load": max_load, "target_angle": target}
         return self.start_job("study", go)
@@ -1285,13 +1293,15 @@ class Session:
                 label = f"{plabel(d['pattern'])} {float(d['infill_pct']):g}% · {w} wall{'s' if w != 1 else ''} (virtual)"
             print(f"Building {label or 'as-sliced model'} ...")
             from .part3d import build_part_models
-            model, study = build_part_models(PartModel(vm, self.cfg))
+            with prog.stage(0.0, 0.4, "Building the variant"):
+                model, study = build_part_models(PartModel(vm, self.cfg))
             with self.lock:
                 self.model, self.study, self.sweep, self.sweep_extra = model, study, None, {}
                 self.variant = label
                 self._base_vm = vm0
             info = self.model_info()
-            self._sweep(job, d.get("max_load"), d.get("steps"))
+            with prog.stage(0.4, 1.0, "Sweeping loads"):
+                self._sweep(job, d.get("max_load"), d.get("steps"))
             return {"model": info, "sweep": self.sweep_payload()}
         return self.start_job("load-variant", go)
 

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy import ndimage
 
+from .. import progress as prog
 from .gcode_io import GcodeModel, print_settings_summary
 from .mesh_io import slice_mesh_fill
 
@@ -58,8 +59,12 @@ class VoxelModel:
         return np.minimum(tot, 1.0)
 
     def extents(self):
-        idx = np.argwhere(self.design)
-        lo, hi = idx.min(0), idx.max(0)
+        # bounding box from the projections on each axis (same as argwhere(design).min/max, without
+        # listing every filled voxel)
+        lo, hi = [], []
+        for ax in range(3):
+            nz = np.flatnonzero(self.design.any(axis=tuple(a for a in range(3) if a != ax)))
+            lo.append(nz[0]); hi.append(nz[-1])
         return dict(z=(self.z_bot[lo[0]], self.z_top[hi[0]]),
                     x=(self.x0 + lo[1] * self.dx, self.x0 + (hi[1] + 1) * self.dx),
                     y=(self.y0 + lo[2] * self.dx, self.y0 + (hi[2] + 1) * self.dx))
@@ -177,6 +182,7 @@ def from_gcode(gm: GcodeModel, dx=0.1, oversample=4, objects=None, include_suppo
         return a.reshape(nx, oversample, ny, oversample).mean(axis=(1, 3))
 
     for li, L in enumerate(layers):
+        prog.step(li, len(layers), f"Voxelising layer {li + 1} of {len(layers)}")
         z_top[li] = L.z
         z_bot[li] = L.z - L.h
         m = np.isin(L.cat, cats)
@@ -194,7 +200,7 @@ def from_gcode(gm: GcodeModel, dx=0.1, oversample=4, objects=None, include_suppo
         Wd = L.width[m] / px
         T = L.tool[m]
         C = L.cat[m]
-        for (a, b, c, d), w, t, cat in zip(S, Wd, T, C):
+        for (a, b, c, d), w, t, cat in zip(S.tolist(), Wd.tolist(), T.tolist(), C.tolist()):
             wi = max(1, int(round(w)))
             r = 0.5 * w
             dr = draws[t]
@@ -282,6 +288,7 @@ def from_bodies(bodies, dx=0.1, dz=None, tool_material=None, source="") -> Voxel
     tools = sorted({b.tool for b in bodies})
     frac = {t: np.zeros((nl, nx, ny), np.uint8) for t in tools}
     for li in range(nl):
+        prog.step(li, nl, f"Slicing the mesh: layer {li + 1} of {nl}")
         zc = 0.5 * (z_bot[li] + z_top[li]) + 1e-7
         for b in bodies:
             f = slice_mesh_fill(b.vertices, b.faces, zc, x0, y0, dx, nx, ny)

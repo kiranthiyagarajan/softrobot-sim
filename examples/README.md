@@ -27,7 +27,7 @@ be set (or use the Settings tab in the app).
 | `tdcr_tapered_2seg.stl` | A **tapered two-segment** robot from a mesh: six tendons following converging holes (`hole = N`), three of them in blind holes that end part-way (segment 1). Simulated in 3-D. Made by `make_tapered_tdcr.py`. | `python simulate.py examples/files/tdcr_tapered_2seg.stl --segment 2 --direction 90` |
 | `pneunet_project.3mf` | A two-material **3MF project** (TPU 85A body + PLA strain layer, one extruder each). | `python simulate.py examples/files/pneunet_project.3mf` |
 | `pneunet_tpu85_body.stl`, `pneunet_pla_strain_layer.stl` | The PneuNet as two separate STLs, ready to slice. | — |
-| `coli_tdcr_h2d.gcode.3mf` | A **published robot** (CoLI, Tang & Xiao 2026), sliced for the Bambu H2D: TPU 95A backbone + PLA disks. Used for validation. 26 MB, about 4 minutes to load. Not in the pip package. | `python simulate.py examples/files/coli_tdcr_h2d.gcode.3mf` |
+| `coli_tdcr_h2d.gcode.3mf` | A **published robot** (CoLI, Tang & Xiao 2026), sliced for the Bambu H2D: TPU 95A backbone + PLA disks. Used for validation. 26 MB, about 2 minutes to load. Not in the pip package. | `python simulate.py examples/files/coli_tdcr_h2d.gcode.3mf` |
 
 ## Making geometry with a script
 

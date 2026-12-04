@@ -41,10 +41,18 @@ def main(argv=None):
     ap.add_argument("--infill", default="10,20,35,60", help="print mode: infill percentages")
     ap.add_argument("--walls", default="1,2,3", help="print mode: wall loop counts")
     ap.add_argument("--out", help="output folder (default results/<name>)")
+    ap.add_argument("--no-progress", action="store_true", help="no progress bar on the terminal")
     a = ap.parse_args(argv)
     from softrobot_sim.paths import resolve_input
+    from softrobot_sim import progress as prog
+    prog.utf8_output()
     a.input = str(resolve_input(a.input))
+    with prog.terminal(False if a.no_progress else None):
+        return _run(a)
 
+
+def _run(a):
+    from softrobot_sim import progress as prog
     targets = dict(target_angle=a.target_angle, max_force=a.max_force, min_stiffness=a.min_stiffness,
                    safety_factor=a.safety_factor, min_cycles=a.min_cycles, objective=a.objective)
     p = Path(a.input)
@@ -66,16 +74,18 @@ def main(argv=None):
         print("\n" + "\n".join(summary_lines(res)))
         print(f"\nOptimised design: {opt}\n  simulate it:  python simulate.py {opt}")
     else:
-        kind, model, study, cfg = build(a.input, a.config, verbose=False)
+        with prog.stage(0.0, 0.25, "Loading " + p.name):
+            kind, model, study, cfg = build(a.input, a.config, verbose=False)
         if kind != "part":
             print("This design type has no print-settings or geometry search yet.")
             return 2
         vm = model.vm
         print(f"Print-settings search on {p.name} ...")
-        res = optimize_print(vm, cfg, targets,
-                             patterns=[s.strip() for s in a.patterns.split(",") if s.strip()],
-                             infill_pcts=[float(s) for s in a.infill.split(",") if s.strip()],
-                             wall_loops=[int(s) for s in a.walls.split(",") if s.strip()])
+        with prog.stage(0.25, 1.0, "Print-settings variants"):
+            res = optimize_print(vm, cfg, targets,
+                                 patterns=[s.strip() for s in a.patterns.split(",") if s.strip()],
+                                 infill_pcts=[float(s) for s in a.infill.split(",") if s.strip()],
+                                 wall_loops=[int(s) for s in a.walls.split(",") if s.strip()])
         print("\n" + "\n".join(summary_lines(res)))
         print("\nTop 5:")
         for c in res["candidates"][:5]:

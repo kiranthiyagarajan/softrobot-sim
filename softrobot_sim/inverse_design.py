@@ -189,6 +189,15 @@ def evaluate_design(design, tg, max_load=None, steps=12):
     return out
 
 
+def _evaluate_task(_ctx, task):
+    d, tg = task
+    return evaluate_design(d, tg)
+
+
+def _no_setup():
+    return None
+
+
 def optimize_geometry(design, targets, variables=None, n_init=20, n_refine=25, seed=0, progress=None, log=print,
                       cancelled=lambda: False):
     tg = dict(DEFAULT_TARGETS, **{k: v for k, v in targets.items() if v is not None})
@@ -201,13 +210,21 @@ def optimize_geometry(design, targets, variables=None, n_init=20, n_refine=25, s
     cache, cands = {}, []
     total = n_init + n_refine + 1
 
-    def run(x, tag):
+    def run(x, tag, done=None):
+        """Evaluate (or look up) one candidate; `done` is a result already computed in a worker."""
         x = np.clip(np.round(np.asarray(x, float), 2), lo, hi)
         key = tuple(x)
         if key in cache:
             return cache[key]
         d = _apply(design, variables, x)
-        mtr = evaluate_design(d, tg)
+        from . import progress as prog
+        k = len(cands)
+        if done is not None:
+            mtr = done
+        else:
+            with prog.stage(min(k / total, 1.0), min((k + 1) / total, 1.0),
+                            f"Design candidate {k + 1} of up to {total}"):
+                mtr = evaluate_design(d, tg)
         mtr.update(params={v["path"]: float(xi) for v, xi in zip(variables, x)}, stage=tag, id=len(cands))
         mtr["feasible"], mtr["violation"], mtr["objective_value"], mtr["reasons"] = score(mtr, tg)
         cache[key] = mtr
@@ -227,10 +244,26 @@ def optimize_geometry(design, targets, variables=None, n_init=20, n_refine=25, s
     rng = np.random.default_rng(seed)
     nd = len(variables)
     u = (np.argsort(rng.random((n_init, nd)), axis=0) + rng.random((n_init, nd))) / n_init
-    for row in lo + u * (hi - lo):
+    rows = list(lo + u * (hi - lo))
+    # the samples are independent: evaluate them on several cores, then record them in order (same
+    # results, ids and log as one by one)
+    from . import parallel, progress as prog
+    todo, seen = [], set(cache)
+    for row in rows:
+        key = tuple(np.clip(np.round(np.asarray(row, float), 2), lo, hi))
+        if key not in seen:
+            seen.add(key)
+            todo.append((key, _apply(design, variables, np.array(key))))
+    with prog.stage(len(cands) / total, min((len(cands) + len(todo)) / total, 1.0), "Design candidates"):
+        got = parallel.map_items(_evaluate_task, [(d, tg) for _, d in todo], setup=(_no_setup, ()),
+                                 label="Design candidate", cancelled=cancelled, log=log)
+    done = {key: r for (key, _), r in zip(todo, got) if r is not None}
+    for row in rows:
         if cancelled():
             break
-        run(row, "sample")
+        key = tuple(np.clip(np.round(np.asarray(row, float), 2), lo, hi))
+        if key in done or key in cache:
+            run(row, "sample", done.get(key))
 
     # 2) Nelder-Mead on a penalised objective from the best candidate
     def penalised(x):

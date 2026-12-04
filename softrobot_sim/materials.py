@@ -172,7 +172,9 @@ class Material:
         # Neuber helper on tension branch: q(e) = sigma(e) * e, monotone for e >= 0
         gp = g[i0:]
         q = np.maximum.accumulate(sig[i0:] * gp)
-        self._lut = dict(g=g, sig=sig, tan=tan, W=W, gp=gp, q=q)
+        dg = np.diff(g)
+        self._lut = dict(g=g, sig=sig, tan=tan, W=W, gp=gp, q=q, g_in=g[1:-1].copy(),
+                         ds=np.diff(sig) / dg, dt=np.diff(tan) / dg)     # slopes per interval
 
     @property
     def lut(self):
@@ -186,8 +188,12 @@ class Material:
         L = self.lut
         g, s, t = L["g"], L["sig"], L["tan"]
         eps = np.asarray(eps, dtype=float)
-        sig = np.interp(eps, g, s)
-        tan = np.interp(eps, g, t)
+        # linear interpolation in the table, as np.interp but with one search for both columns
+        # (this is the innermost call of every section solve)
+        j = L["g_in"].searchsorted(eps, side="right")          # interval index, clamped to the table
+        d = eps - g[j]
+        sig = s[j] + L["ds"][j] * d
+        tan = t[j] + L["dt"][j] * d
         hi = eps > g[-1]
         lo = eps < g[0]
         if hi.any():

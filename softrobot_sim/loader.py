@@ -10,6 +10,7 @@ from .geometry.voxel import from_gcode, from_bodies
 from .geometry import parametric
 from .part_model import PartModel, merge_cfg
 from .part_study import PartStudy
+from . import progress as prog
 from . import registry
 
 
@@ -36,16 +37,19 @@ def find_config(file_path, explicit=None):
 
 def voxelise_file(path, cfg, verbose=True):
     pc = merge_cfg(cfg)["part"]
-    pf = read_any(path)
+    with prog.stage(0.0, 0.08, f"Opening {Path(path).name}"):
+        pf = read_any(path)
     dx = float(pc.get("voxel", 0.1))
     if pf.gcode_text:
         if verbose:
             print(f"Reading toolpaths from {Path(path).name} ...")
-        gm = read_gcode(pf.gcode_text, name=Path(path).name)
+        with prog.stage(0.08, 0.35, "Reading toolpaths"):
+            gm = read_gcode(pf.gcode_text, name=Path(path).name)
         if pf.settings and not gm.settings.get("filament_type"):
             for k, v in pf.settings.items():
                 gm.settings.setdefault(k, ";".join(v) if isinstance(v, list) else str(v))
-        vm = from_gcode(gm, dx=dx, objects=pc.get("object") or None)
+        with prog.stage(0.35, 1.0, "Voxelising layers"):
+            vm = from_gcode(gm, dx=dx, objects=pc.get("object") or None)
     else:
         if verbose:
             print(f"Reading geometry (unsliced) from {Path(path).name} ...")
@@ -57,8 +61,9 @@ def voxelise_file(path, cfg, verbose=True):
             g = guess_material(names[t] if t < len(names) else "", types[t] if t < len(types) else "")
             if g:
                 tm[t] = g
-        vm = from_bodies(pf.bodies, dx=dx, dz=float(pc.get("layer_height", 0.2)), tool_material=tm,
-                         source=Path(path).name)
+        with prog.stage(0.08, 1.0, "Slicing the mesh"):
+            vm = from_bodies(pf.bodies, dx=dx, dz=float(pc.get("layer_height", 0.2)), tool_material=tm,
+                             source=Path(path).name)
     vm.warnings = list(pf.warnings) + vm.warnings
     return vm
 
@@ -126,7 +131,8 @@ def build(input_path, config_path=None, overrides=None, verbose=True, write_defa
         return rt.from_design(d, overrides)
     cfgp = find_config(p, config_path)
     user_cfg = load_toml(cfgp) if cfgp.exists() else {}
-    vm = voxelise_file(p, user_cfg, verbose)
+    with prog.stage(0.0, 0.6, "Reading the file"):
+        vm = voxelise_file(p, user_cfg, verbose)
     if not cfgp.exists() and write_default_config:
         guess = "tdcr"
         cfgp.write_text(default_config_text(vm, guess), encoding="utf-8")
@@ -134,7 +140,9 @@ def build(input_path, config_path=None, overrides=None, verbose=True, write_defa
             print(f"No config found - wrote a template to {cfgp} (edit it: type, clamp, loads).")
         user_cfg = load_toml(cfgp)
     cfg = merge_cfg(user_cfg)
-    pm = PartModel(vm, cfg, material_overrides=overrides)
+    with prog.stage(0.6, 0.9, "Building cross-sections"):
+        pm = PartModel(vm, cfg, material_overrides=overrides)
     from .part3d import build_part_models
-    model, study = build_part_models(pm)        # 3-D tendon model when [[tendon]] tables are given
+    with prog.stage(0.9, 1.0, "Building the rod model"):
+        model, study = build_part_models(pm)    # 3-D tendon model when [[tendon]] tables are given
     return "part", model, study, cfg

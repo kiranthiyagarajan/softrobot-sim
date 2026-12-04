@@ -5,8 +5,14 @@ The exe is a windowed program (no console window behind the app). When it is run
 Use `start /wait SoftRobotSim.exe ...` in cmd, or `SoftRobotSim.exe ... | Out-Default` in PowerShell,
 if you need the prompt to wait for it.
 """
+import multiprocessing
 import os
 import sys
+
+if __name__ == "__main__":
+    # worker processes of parallel runs (softrobot_sim/parallel.py) start this exe again: run the worker
+    # and exit here, before the console handling and the app below
+    multiprocessing.freeze_support()
 
 
 def _attach_parent_console():

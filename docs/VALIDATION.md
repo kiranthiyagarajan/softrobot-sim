@@ -28,7 +28,7 @@ their raw results to `validation/**/results*.json`, and the app shows the same s
   *locations* and the *ranking* of designs are more reliable than absolute failure loads.
 
 Requirements: `pip install -r requirements.txt`. C additionally needs `pip install pyelastica`. B1 takes
-about 4 minutes, because it voxelises a 25 MB sliced file. C takes about 11 minutes (4 to voxelise, 7 to relax).
+2–3 minutes, because it voxelises a 25 MB sliced file. C takes about 9 minutes (2 to voxelise, 7 to relax).
 
 ---
 

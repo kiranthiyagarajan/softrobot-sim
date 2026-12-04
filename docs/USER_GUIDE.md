@@ -132,7 +132,7 @@ guesses the robot type, axis, materials and load range, and you can correct them
 tab (see 5).
 
 Voxelising a large sliced file takes from about 30 s up to a few minutes (the 25 MB CoLI example takes
-about 4 minutes). The result is cached for the session.
+about 2 minutes). The result is cached for the session.
 
 ### Preparing your robot for the simulator
 
@@ -169,6 +169,7 @@ directly: `examples/make_tapered_tdcr.py` writes a printable STL with only numpy
 | **Settings** (right tab) | Robot type, clamp length, materials per extruder, load range and friction. **Apply & re-simulate** saves them. The raw TOML can also be edited there. |
 | **Bottom dock** | *Plotting*: angle vs load with limit lines, utilisation vs load, utilisation along the robot. *Console*: log. *Test-print data*: calibration (see 6). *Print-settings study* (see 7). |
 | **Help menu** | Getting started, **Validation & accuracy** (every verification result), keyboard shortcuts, this guide. |
+| **Progress** | While something runs, a card over the viewport shows a progress bar with the percentage, what is happening now (for example *Load step 12 of 25* or *Voxelising layer 140 of 400*), the time so far and an estimate of the time left. A bar that moves back and forth means the length of that step is not known (fitting a calibration, drawing the report). The status bar shows the same bar, also for shorter requests. |
 
 **Mouse:** left-drag to orbit, right-drag to pan, wheel to zoom, click to inspect a slice.
 **Keys:** `Space` play/pause · `←/→` step · `Home` first step · `L` jump to the governing limit ·
@@ -553,6 +554,9 @@ python simulate.py designs/tdcr3d_custom_tendons.toml --segment 2 --direction 90
 python simulate.py examples/files/tdcr_tapered_2seg.stl --segment 1                   # tendons following mesh holes
 ```
 
+In a terminal, a progress bar stays on the last line while the normal output scrolls above it
+(`--no-progress` turns it off; it is left out when the output goes to a file or another program).
+
 Run any script with `--help` for all options. Each `simulate.py` run writes `report.md` and
 **`results.json`** (the key numbers for scripts: limits, every load step, stiffness, fatigue) to
 `results/<name>/` or `--out`. [Tutorial 4](TUTORIALS.md#4-the-same-without-the-app-text-files-and-the-command-line)
@@ -601,4 +605,5 @@ shows the text-file and command-line workflow.
 | A `[[tendon]]` error when loading | The message names the tendon and the problem (unknown key, hole number out of range, anchor beyond the tip). Holes are numbered as in the tendon editor; fix the table or open Simulation → Tendons…. |
 | The tendon editor shows no holes | Holes must be closed in the slice, < `lumen_max_area` (15 mm²), off the centre line and start in the first quarter of the robot. A smaller `voxel` helps with holes under ~1 mm. You can still place tendons by position. |
 | 3-D sweep is slow | Each step is a full 3-D solve (0.1–0.5 s). Use fewer *Steps*, a larger `slice_thickness` for sliced parts, or simulate one segment at a time. |
+| Workspace map, design search or print-settings study is slow | These solve many independent cases and use several CPU cores (up to 8) automatically, with the same results as one at a time. `SOFTROBOT_SIM_WORKERS=4` sets the number of cores, `=1` turns it off (for example on a shared machine). Fewer workspace samples or study combinations also help. |
 | Inverse design finds nothing feasible | Relax a target (higher max force, lower safety factor), or widen the search by editing the design first. The result table shows what each candidate falls short on. |

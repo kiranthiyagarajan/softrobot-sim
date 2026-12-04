@@ -265,21 +265,32 @@ class Section:
         return hash((tuple(parts), round(self.cavity_area, 3), round(self.cavity_y, 3)))
 
     # ---------------------------------------------------------------- mechanics
+    def _packed(self):
+        """Fibres grouped by material, with P = [1, -y] per fibre: (N, M) = P @ (sigma A) and
+        K = (P tA) @ P^T give the same sums as fibre-by-fibre loops in two small matrix products."""
+        key = tuple((id(f.material), id(f.y), id(f.A)) for f in self.fibers)
+        pk = getattr(self, "_pack", None)
+        if pk is None or pk[0] != key:
+            groups = {}
+            for f in self.fibers:
+                groups.setdefault(id(f.material), [f.material, [], []])
+                groups[id(f.material)][1].append(np.asarray(f.y, float))
+                groups[id(f.material)][2].append(np.asarray(f.A, float))
+            out = []
+            for mat, ys, As in groups.values():
+                y, A = np.concatenate(ys), np.concatenate(As)
+                out.append((mat, y, A, np.vstack([np.ones_like(y), -y])))
+            pk = self._pack = (key, out)
+        return pk[1]
+
     def resultants(self, eps0, kappa):
-        N = M = 0.0
+        F = np.zeros(2)
         K = np.zeros((2, 2))
-        for f in self.fibers:
-            e = eps0 - kappa * f.y
-            s, t = f.material.stress_tangent(e)
-            sA = s * f.A
-            tA = t * f.A
-            N += sA.sum()
-            M -= (sA * f.y).sum()
-            K[0, 0] += tA.sum()
-            K[0, 1] -= (tA * f.y).sum()
-            K[1, 1] += (tA * f.y * f.y).sum()
-        K[1, 0] = K[0, 1]
-        return N, M, K
+        for mat, y, A, P in self._packed():
+            s, t = mat.stress_tangent(eps0 - kappa * y)
+            F += P @ (s * A)
+            K += (P * (t * A)) @ P.T
+        return F[0], F[1], K
 
     def solve(self, N_t, M_t, x0=None, tol=1e-10, maxit=60):
         """Find (eps0, kappa) with N(eps0,kappa)=N_t and M=M_t. Returns (eps0, kappa, ok)."""

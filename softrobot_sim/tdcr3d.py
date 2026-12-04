@@ -43,6 +43,7 @@ from .rod import probe_force
 from .rod3d import Rod3D, LoadCase3D, Tendon3D, evaluate_3d, planar_equivalent, fibers2d
 from .section import circle
 from .tdcr import TDCRModel
+from . import progress as prog
 from . import tendons as tdn
 
 G_MM = 9.81e-3          # N per gram
@@ -191,6 +192,7 @@ class Multi3D:
                             governing=gm, util=gu))
             if progress:
                 progress((i + 1) / (steps + 1))
+            prog.step(i + 1, steps + 1, "Sweeping loads")
         return out
 
     def actuation(self, F, direction_deg=0.0, segment=None):
@@ -210,7 +212,8 @@ class Multi3D:
         F_max = float(F_max if F_max is not None else max(self.segments[j]["max_force"] for j in segs))
         n = int(steps or self.steps_default)
         st, m0 = [], None
-        for F in np.linspace(0.0, F_max, n + 1):
+        for k, F in enumerate(np.linspace(0.0, F_max, n + 1)):
+            prog.step(k, n + 1, f"Load step {k + 1} of {n + 1}")
             sol = self.solve(self.actuation(F, direction_deg, segment), payload_g, gravity, m0_guess=m0)
             if not sol.ok:
                 if verbose:
@@ -251,11 +254,16 @@ class Multi3D:
         return dF / d if (s1.ok and d > 1e-12) else float("nan")
 
     # ---------------------------------------------------------------- workspace & payload map
-    def workspace(self, samples=200, payload_g=0.0, gravity=False, seed=1, progress=None, log=print):
+    def workspace(self, samples=200, payload_g=0.0, gravity=False, seed=1, progress=None, log=print, setup=None,
+                  cancelled=None):
         """Monte-Carlo workspace: random bending direction and force per segment (force ~ sqrt(U) so
         that the samples cover the actuation disk evenly), plus the extreme actuations. For every
         sample: tip pose, max utilisation and governing failure mode; with a payload also the tip
-        deflection it causes and the resulting stiffness."""
+        deflection it causes and the resulting stiffness.
+
+        The poses are independent, so with setup = (function, args) that rebuilds this model (see
+        parallel.rebuild_model) they are solved on several CPU cores; the results are the same."""
+        from . import parallel
         rng = np.random.default_rng(seed)
         acts = [[(0.0, 0.0)] * len(self.segments)]
         for psi in np.arange(0, 360, 30):
@@ -264,38 +272,20 @@ class Multi3D:
             acts.append([(float(rng.uniform(0, 360)), float(sg["max_force"] * math.sqrt(rng.uniform())))
                          for sg in self.segments])
         acts = acts[:samples]
-        pts = []
         t0 = time.time()
-        for i, act in enumerate(acts):
-            sol = self.solve(act, 0.0, gravity)
-            rec = dict(actuation=[list(a) for a in act], ok=bool(sol.ok))
-            if sol.ok:
-                a, closed, _ = self.assess(sol)
-                gm, gu = a.governing()
-                rec.update(tip=sol.tip.tolist(), direction=sol.tip_direction.tolist(),
-                           angle=sol.tip_angle_deg, util=float(gu), governing=gm, contact=bool(closed),
-                           self_contact=bool(self_contact(self.rod, sol)[0]))
-                if payload_g:
-                    F = np.array([0.0, -payload_g * G_MM, 0.0])
-                    guess = sol.m0 + np.cross(sol.tip - sol.r[0], F)
-                    sp = self.solve(act, payload_g, gravity, m0_guess=guess)
-                    if sp.ok:
-                        ap, _, _ = self.assess(sp)
-                        gmp, gup = ap.governing()
-                        d = float(np.linalg.norm(sp.tip - sol.tip))
-                        # a payload along the tip tangent loads the robot axially (not comparable with the
-                        # lateral stiffness of the other poses): flag it
-                        axial = abs(float(sol.tip_direction @ np.array([0.0, -1.0, 0.0]))) > 0.94
-                        rec.update(tip_loaded=sp.tip.tolist(), deflection=d, axial_payload=axial,
-                                   stiffness=float(payload_g * G_MM / d) if d > 1e-9 else float("inf"),
-                                   util_loaded=float(gup), governing_loaded=gmp)
-                    else:
-                        rec.update(deflection=float("nan"), stiffness=float("nan"), util_loaded=float("nan"))
-            pts.append(rec)
+        cnt = [0]
+
+        def arrived(i, rec):
+            cnt[0] += 1
             if progress:
-                progress((i + 1) / len(acts))
-            if log and (i + 1) % max(1, len(acts) // 10) == 0:
-                log(f"  workspace {i + 1}/{len(acts)} samples ({time.time() - t0:.0f} s)")
+                progress(cnt[0] / len(acts))
+            if log and cnt[0] % max(1, len(acts) // 10) == 0:
+                log(f"  workspace {cnt[0]}/{len(acts)} samples ({time.time() - t0:.0f} s)")
+
+        pts = parallel.map_items(workspace_point, [(a, payload_g, gravity) for a in acts], context=self,
+                                 setup=setup, label="Workspace pose", cancelled=cancelled, on_result=arrived,
+                                 log=log)
+        pts = [p for p in pts if p is not None]
         ok = [p for p in pts if p.get("ok") and "tip" in p]
         tips = np.array([p["tip"] for p in ok]) if ok else np.zeros((0, 3))
         safe = [p for p in ok if p["util"] < 1.0]
@@ -316,6 +306,36 @@ class Multi3D:
         return dict(points=pts, summary=summary, segments=[dict(length=s["length"], n=s["n"],
                     radius=s["radius"], max_force=s["max_force"]) for s in self.segments])
 
+
+def workspace_point(model, task):
+    """One workspace pose: (actuation, payload_g, gravity) -> record (see Multi3D.workspace)."""
+    act, payload_g, gravity = task
+    sol = model.solve(act, 0.0, gravity)
+    rec = dict(actuation=[list(a) for a in act], ok=bool(sol.ok))
+    if not sol.ok:
+        return rec
+    a, closed, _ = model.assess(sol)
+    gm, gu = a.governing()
+    rec.update(tip=sol.tip.tolist(), direction=sol.tip_direction.tolist(),
+               angle=sol.tip_angle_deg, util=float(gu), governing=gm, contact=bool(closed),
+               self_contact=bool(self_contact(model.rod, sol)[0]))
+    if payload_g:
+        F = np.array([0.0, -payload_g * G_MM, 0.0])
+        guess = sol.m0 + np.cross(sol.tip - sol.r[0], F)
+        sp = model.solve(act, payload_g, gravity, m0_guess=guess)
+        if sp.ok:
+            ap, _, _ = model.assess(sp)
+            gmp, gup = ap.governing()
+            d = float(np.linalg.norm(sp.tip - sol.tip))
+            # a payload along the tip tangent loads the robot axially (not comparable with the
+            # lateral stiffness of the other poses): flag it
+            axial = abs(float(sol.tip_direction @ np.array([0.0, -1.0, 0.0]))) > 0.94
+            rec.update(tip_loaded=sp.tip.tolist(), deflection=d, axial_payload=axial,
+                       stiffness=float(payload_g * G_MM / d) if d > 1e-9 else float("inf"),
+                       util_loaded=float(gup), governing_loaded=gmp)
+        else:
+            rec.update(deflection=float("nan"), stiffness=float("nan"), util_loaded=float("nan"))
+    return rec
 
 class TDCR3DModel(Multi3D):
     def __init__(self, design: dict, material_overrides: dict | None = None):

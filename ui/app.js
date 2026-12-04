@@ -47,12 +47,29 @@ const gradCss = (stops, lo, hi) => "linear-gradient(90deg," + stops.map(([v, c])
 const modeColor = m => MODE_COLORS[m] || "#aaaaaa";
 
 // ====================================================================== API + jobs
+// any request that takes a while (not a background job) shows a moving bar in the status bar
+let apiPending = 0, apiTimer = null;
+function apiActivity(delta) {
+  apiPending += delta;
+  if (apiPending > 0 && !apiTimer) {
+    apiTimer = setTimeout(() => {
+      if (apiPending > 0 && !S.busy) { $("#prog").classList.add("on", "indet"); $("#stMsg").textContent = "Working…"; }
+    }, 400);
+  } else if (apiPending <= 0) {
+    apiPending = 0; clearTimeout(apiTimer); apiTimer = null;
+    if (!S.busy) { $("#prog").classList.remove("on", "indet"); $("#stMsg").textContent = "Ready"; }
+  }
+}
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  const r = await fetch(path, opt);
-  const j = await r.json();
-  if (j && j.error) throw new Error(j.error);
-  return j;
+  const quiet = path.startsWith("/api/job") || path.startsWith("/api/ping");
+  if (!quiet) apiActivity(+1);
+  try {
+    const r = await fetch(path, opt);
+    const j = await r.json();
+    if (j && j.error) throw new Error(j.error);
+    return j;
+  } finally { if (!quiet) apiActivity(-1); }
 }
 async function runJob(path, body, label, onPoll) {
   if (S.busy) throw new Error("Another task is still running");
@@ -65,7 +82,7 @@ async function runJob(path, body, label, onPoll) {
       const st = await api("/api/job?since=" + since);
       since = st.n;
       st.lines.forEach(logLine);
-      setProgress(st.progress || 0);
+      setProgress(st.progress, st.phase);
       if (onPoll) onPoll(st);
       if (st.state !== "running") {
         if (st.state === "error") throw new Error(st.error || "failed");
@@ -75,6 +92,8 @@ async function runJob(path, body, label, onPoll) {
   } finally { setBusy(false); }
 }
 let busyTimer = null;
+const PROG = { p: null, t0: 0 };
+const fmtDur = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
 function setBusy(on, label) {
   S.busy = on;
   $("#stDot").className = "dotst" + (on ? " busy" : "");
@@ -84,17 +103,32 @@ function setBusy(on, label) {
   $("#runBtn").disabled = on || !S.model;
   clearInterval(busyTimer);
   if (on) {
-    const t0 = Date.now(), slow = /Loading .*\.(3mf|gcode|gco|g|stl|obj)…/i.test(label || "");
+    const slow = /Loading .*\.(3mf|gcode|gco|g|stl|obj)…/i.test(label || "");
+    PROG.t0 = Date.now(); PROG.p = null;
     $("#busyLbl").textContent = label || "Working…";
+    $("#busyPhase").textContent = "";
+    setProgress(null);
     const tick = () => {
-      const s = Math.round((Date.now() - t0) / 1000);
-      $("#busyTime").textContent = s < 2 ? "" : `${s} s elapsed` +
-        (slow && s > 8 ? " · large prints are voxelised once, then cached, which can take a few minutes" : "");
+      const s = (Date.now() - PROG.t0) / 1000, p = PROG.p;
+      let txt = s < 2 ? "" : `${fmtDur(s)} elapsed`;
+      if (p != null && p > 0.03 && p < 1 && s > 3) txt += ` · about ${fmtDur(s / p * (1 - p))} left`;
+      else if (slow && s > 8) txt += " · large prints are voxelised once, then cached, which can take a few minutes";
+      $("#busyTime").textContent = txt;
     };
     tick(); busyTimer = setInterval(tick, 1000);
-  } else setProgress(0);
+  } else { PROG.p = null; setProgress(0); $("#prog").classList.remove("indet"); }
 }
-function setProgress(p) { $("#prog div").style.width = (100 * p).toFixed(0) + "%"; }
+// p: 0..1, or null/undefined while the length of the current step is unknown (moving bar)
+function setProgress(p, phase) {
+  const indet = p == null || (p === 0 && S.busy);
+  PROG.p = indet ? null : p;
+  for (const el of [$("#prog"), $("#busyBar")]) el.classList.toggle("indet", indet && S.busy);
+  const w = indet ? "" : (100 * p).toFixed(1) + "%";
+  $("#prog div").style.width = w; $("#busyBar div").style.width = w;
+  $("#busyPct").textContent = indet ? "" : `${Math.floor(100 * p)} %`;
+  $("#busyBar").setAttribute("aria-valuenow", indet ? "" : Math.floor(100 * p));
+  if (phase) { $("#busyPhase").textContent = phase; $("#busyPhase").title = phase; }
+}
 function logLine(line) {
   const c = $("#console");
   const d = document.createElement("div");
@@ -1417,12 +1451,14 @@ function showCreep() {
     } catch (e) { toast(e.message); }
   };
 }
+// worker processes the server uses for independent poses (softrobot_sim/parallel.py: cores - 1, at most 8)
+const WS_CORES = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1));
 function showWorkspace() {
   if (!S.model || !S.model.is3d) return toast("The workspace map needs a 3-D / multi-segment design (e.g. designs/tdcr3d_two_segment.toml).", true);
   openModal("Workspace & payload map", `<p class="muted">Random bending directions and forces for every segment (plus the extremes) are simulated. Every tip position is coloured by how close the robot is to failing. With a payload, each pose is solved again with the payload to map the tip stiffness.</p>
     <div class="tdform" style="grid-template-columns:auto 1fr;max-width:340px"><label>Samples</label><input type="number" id="wsN" value="${S.model.samples_default}" min="10" max="2000">
     <label>Payload [g]</label><input type="number" id="wsP" value="${S.model.payload_default}" min="0" step="5"></div>
-    <p class="muted">Roughly 1 s per pose (2 s with a payload): about ${fmt(S.model.samples_default * (S.model.payload_default ? 2 : 1) / 60, 1)} min for ${S.model.samples_default} poses.</p>
+    <p class="muted">Roughly 1.5 s per pose (3 s with a payload), shared over ${WS_CORES} CPU cores: about ${fmt((S.model.samples_default * (S.model.payload_default ? 3 : 1.5) / WS_CORES + 5) / 60, 1)} min for ${S.model.samples_default} poses.</p>
     <div class="row-btns" style="margin:8px 0"><button class="btn primary" id="wsRun">Map workspace</button></div>`);
   $("#wsRun").onclick = async () => {
     const samples = parseInt($("#wsN").value), payload = parseFloat($("#wsP").value) || 0;
@@ -1469,7 +1505,7 @@ function showDesign() {
            body.patterns = $("#dPat").value.split(",").map(x => x.trim()).filter(Boolean); }
     closeModal();
     try {
-      const r = await runJob("/api/design", body, "Searching designs…", st => { if (st.progress) setProgress(st.progress); });
+      const r = await runJob("/api/design", body, "Searching designs…");
       const top = r.candidates.slice(0, 12);
       const head = geo ? (r.variables || []).map(v => v.path.split(".").join(" ")) : ["settings"];
       openModal("Inverse design – result", `<pre class="desc">${esc(r.summary.join("\n"))}</pre>` +

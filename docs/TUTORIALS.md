@@ -153,8 +153,9 @@ python simulate.py designs/tdcr3d_custom_tendons.toml --segment 2 --direction 90
 python simulate.py designs/tdcr3d_custom_tendons.toml --workspace --payload 10
 ```
 
-The first run takes a few seconds. The workspace map solves many tendon combinations in 3-D, so it
-takes a few minutes (fewer with `--samples 40`). Each run prints the key numbers and writes `results/<name>/`:
+The first run takes a few seconds. The workspace map solves 120 tendon combinations in 3-D; they are
+independent, so they run on several CPU cores at once and take about a minute (less with
+`--samples 40`). Each run prints the key numbers and writes `results/<name>/`:
 
 - `report.md`: report with figures,
 - `results.json`: the same numbers for scripts: governing limit, max usable angle, every load step

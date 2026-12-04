@@ -278,9 +278,18 @@ textarea { font: 12px/1.45 var(--mono); resize: vertical; width: 100%; user-sele
   position: absolute; inset: 0; display: none; place-items: center; background: rgba(20,20,20,.35); z-index: 4;
 }
 .busy-veil.on { display: grid; }
-.busy-card { display: flex; flex-direction: column; align-items: center; gap: 8px; background: rgba(30,30,30,.9); border: 1px solid var(--line);
-  border-radius: 6px; padding: 16px 22px; max-width: 360px; text-align: center; font-size: 12.5px; }
+.busy-card { display: flex; flex-direction: column; align-items: center; gap: 8px; background: rgba(30,30,30,.92); border: 1px solid var(--line);
+  border-radius: 6px; padding: 16px 22px; width: 340px; max-width: 90%; text-align: center; font-size: 12.5px; }
 .busy-card .muted { font-size: 11.5px; min-height: 14px; }
+.busy-row { display: flex; gap: 10px; width: 100%; font-size: 11.5px; color: var(--muted); min-height: 14px; }
+.busy-row #busyPct { font-family: var(--mono); color: var(--text); min-width: 3.2em; text-align: left; }
+.busy-row #busyPhase { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* progress bar: width = done; .indet = length unknown (a block sweeping back and forth) */
+.pbar { position: relative; width: 100%; height: 8px; background: #1a1a1a; border-radius: 4px; overflow: hidden; }
+.pbar > div { height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .25s; }
+.pbar.indet > div, #statusbar .prog.indet > div { position: absolute; width: 30% !important; transition: none;
+  animation: indet 1.3s ease-in-out infinite; }
+@keyframes indet { 0% { left: -30%; } 100% { left: 100%; } }
 .spinner { width: 34px; height: 34px; border: 3px solid #555; border-top-color: var(--accent); border-radius: 50%;
   animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -398,7 +407,7 @@ pre.desc { font: 11px/1.45 var(--mono); color: #cfcfcf; margin: 0; white-space: 
   display: flex; align-items: center; gap: 10px; padding: 0 10px; background: #262626; border-top: 1px solid var(--border);
   font-size: 11.5px; color: var(--muted);
 }
-#statusbar .prog { width: 160px; height: 5px; background: #1a1a1a; border-radius: 3px; overflow: hidden; display: none; }
+#statusbar .prog { position: relative; width: 160px; height: 5px; background: #1a1a1a; border-radius: 3px; overflow: hidden; display: none; }
 #statusbar .prog.on { display: block; }
 #statusbar .prog div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 #statusbar .sp { flex: 1; }

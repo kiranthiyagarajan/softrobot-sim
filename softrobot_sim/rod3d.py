@@ -130,19 +130,31 @@ class Fibers2D:
         J = min(Ip, AG ** 4 / (4 * math.pi ** 2 * Ip)) if Ip > 0 else 0.0
         return Gref * J
 
+    @property
+    def packed(self):
+        """Fibres grouped by material, with P = [1, z, -y] per fibre: (N, m1, m2) = P @ (sigma A) and
+        K = (P tA) @ P^T are the same sums as fibre-by-fibre loops, in two small matrix products."""
+        pk = self.__dict__.get("_pack")
+        if pk is None:
+            groups = {}
+            for mat, y, z, A in self.groups:
+                g = groups.setdefault(id(mat), [mat, [], [], []])
+                g[1].append(y); g[2].append(z); g[3].append(A)
+            pk = []
+            for mat, ys, zs, As in groups.values():
+                y, z, A = np.concatenate(ys), np.concatenate(zs), np.concatenate(As)
+                pk.append((mat, y, z, A, np.vstack([np.ones_like(y), z, -y])))
+            self._pack = pk
+        return pk
+
     def resultants(self, e0, u1, u2):
-        N = m1 = m2 = 0.0
+        F = np.zeros(3)
         K = np.zeros((3, 3))
-        for mat, y, z, A in self.groups:
-            e = e0 + u1 * z - u2 * y
-            s, t = mat.stress_tangent(e)
-            sA, tA = s * A, t * A
-            N += sA.sum(); m1 += (sA * z).sum(); m2 -= (sA * y).sum()
-            tz, ty = tA * z, tA * y
-            K[0, 0] += tA.sum(); K[0, 1] += tz.sum(); K[0, 2] -= ty.sum()
-            K[1, 1] += (tz * z).sum(); K[1, 2] -= (tz * y).sum(); K[2, 2] += (ty * y).sum()
-        K[1, 0], K[2, 0], K[2, 1] = K[0, 1], K[0, 2], K[1, 2]
-        return np.array([N, m1, m2]), K
+        for mat, y, z, A, P in self.packed:
+            s, t = mat.stress_tangent(e0 + u1 * z - u2 * y)
+            F += P @ (s * A)
+            K += (P * (t * A)) @ P.T
+        return F, K
 
     def solve(self, target, x0=None, maxit=60):
         """(eps0, u1, u2) such that (N, m1, m2) = target. Returns (x, ok)."""
@@ -400,7 +412,8 @@ class Rod3D:
             u3 = Mb[2] / f2.GJ if f2.GJ > 0 else 0.0
             u = np.array([u1, u2, u3])
             dr = (1.0 + e0) * d3
-            dm = -np.cross(dr, n)
+            dm = np.array([dr[2] * n[1] - dr[1] * n[2], dr[0] * n[2] - dr[2] * n[0],   # -(dr x n)
+                           dr[1] * n[0] - dr[0] * n[1]])
             kb = math.hypot(u1, u2)
             Vb = R.T @ n
             info = (e0, u, N, np.array([Mb[0], Mb[1], Mb[2]]), Vb[:2], F)

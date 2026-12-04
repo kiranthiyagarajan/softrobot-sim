@@ -53,7 +53,15 @@ def main(argv=None):
     g.add_argument("--cycles", type=float, required=True); g.add_argument("--tag", required=True); g.add_argument("--config")
     sub.add_parser("list")
     a = ap.parse_args(argv)
+    from softrobot_sim import progress as prog
+    prog.utf8_output()
+    if a.cmd == "list":
+        return _run(a)
+    with prog.terminal(), prog.stage(0.0, 1.0, f"Fitting the {a.cmd} calibration", indeterminate=True):
+        return _run(a)
 
+
+def _run(a):
     if a.cmd == "tensile":
         C.tensile(a.data, a.material, a.tag, a.orientation, a.area, a.gauge)
     elif a.cmd == "bending":

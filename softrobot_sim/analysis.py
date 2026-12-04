@@ -125,9 +125,12 @@ def self_contact(rod, sol, max_points=400):
 
 def run_sweep(rod, make_lc, values, ctx, load_name, load_unit, extra_checks=None, verbose=False,
               angle_sign=1.0):
+    from . import progress as prog
     steps = []
     m0 = None
-    for v in values:
+    values = list(values)
+    for k, v in enumerate(values):
+        prog.step(k, len(values), f"Load step {k + 1} of {len(values)}")
         lc = make_lc(v)
         sol = rod.solve(lc, m0_guess=m0)
         if not sol.ok:
@@ -147,6 +150,7 @@ def run_sweep(rod, make_lc, values, ctx, load_name, load_unit, extra_checks=None
             print(f"  {load_name}={v:8.3f} {load_unit}: angle={angle_sign*sol.tip_angle_deg:7.2f} deg, "
                   f"max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else "")
                   + ("  [touches itself]" if touch else ""))
+    prog.update(1.0)
     return SweepResult(load_name, load_unit, steps)
 
 

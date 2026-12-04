@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .. import progress as prog
+
 # feature-name -> category
 _FEATURE_MAP = [
     (("outer wall", "external perimeter", "wall-outer", "overhang wall", "overhang perimeter",
@@ -134,6 +136,7 @@ def read_gcode(path_or_text, name="") -> GcodeModel:
     abs_e = True
     tool = 0
     cur_feat = "unknown"
+    cur_cat = feature_category(cur_feat)     # category of the current feature (worked out once per marker)
     cur_obj = 0
     objects = ["(unnamed)"]
     obj_index = {"(unnamed)": 0}
@@ -153,7 +156,10 @@ def read_gcode(path_or_text, name="") -> GcodeModel:
             objects.append(nm)
         cur_obj = obj_index[nm]
 
-    for raw in lines:
+    nlines = len(lines)
+    for i_line, raw in enumerate(lines):
+        if not i_line & 0x3FFF:
+            prog.update(i_line / nlines, "Reading toolpaths")
         line = raw.strip()
         if not line:
             continue
@@ -161,9 +167,9 @@ def read_gcode(path_or_text, name="") -> GcodeModel:
             low = line.lower()
             # feature markers
             if low.startswith(";type:"):
-                cur_feat = line[6:].strip(); continue
+                cur_feat = line[6:].strip(); cur_cat = feature_category(cur_feat); continue
             if low.startswith("; feature:"):
-                cur_feat = line[10:].strip(); continue
+                cur_feat = line[10:].strip(); cur_cat = feature_category(cur_feat); continue
             if low.startswith(";mesh:"):
                 set_obj(line[6:]); continue
             if low.startswith("; printing object") or low.startswith(";printing object"):
@@ -187,7 +193,7 @@ def read_gcode(path_or_text, name="") -> GcodeModel:
         code = line.split(";", 1)[0].strip()
         if not code:
             continue
-        c0 = code.split()[0].upper()
+        c0 = code.split(None, 1)[0].upper()
         if c0[0] == "T" and c0[1:].isdigit():
             tool = int(c0[1:]); continue
         # Bambu tool-change block (purge at the chute): ignore extrusion inside it
@@ -247,11 +253,11 @@ def read_gcode(path_or_text, name="") -> GcodeModel:
                     L = math.hypot(px[i + 1] - px[i], py[i + 1] - py[i])
                     segs.append((px[i], py[i], px[i + 1], py[i + 1]))
                     widths.append(de * L / max(Ltot, 1e-9))  # store dE for now
-                    tools.append(tool); cats.append(feature_category(cur_feat)); objs.append(cur_obj)
+                    tools.append(tool); cats.append(cur_cat); objs.append(cur_obj)
                     zs.append(nz); hint_h.append(layer_h_hint or 0.0)
             else:
                 segs.append((x, y, nx, ny)); widths.append(de)
-                tools.append(tool); cats.append(feature_category(cur_feat)); objs.append(cur_obj)
+                tools.append(tool); cats.append(cur_cat); objs.append(cur_obj)
                 zs.append(nz); hint_h.append(layer_h_hint or 0.0)
             tools_used.add(tool)
         x, y, z = nx, ny, nz

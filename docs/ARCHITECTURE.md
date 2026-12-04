@@ -167,6 +167,23 @@ A planar, extensible Kirchhoff (Cosserat) rod:
   dependent dimensions are kept printable.
 - `optimize_print` ranks print-settings-study variants with the same scorer.
 
+### 9b. Progress and parallel runs (`progress.py`, `parallel.py`)
+- `progress.update(fraction, label)` reports progress from inside loops (load steps, voxelised
+  layers, cross-sections, G-code lines, workspace poses, study variants). Callers give each part of a
+  task its share of the bar with `progress.stage(lo, hi, label)`, give each item of a loop its own share
+  with `progress.each(items)`, and mark steps of unknown length with `indeterminate=True`. The fraction
+  only moves forward. Nothing is computed unless a listener is set: the app's `Job` (shown as the
+  progress card and the status-bar strip) or `progress.terminal()` (a bar on stderr for the command line,
+  only when stderr is a terminal).
+- `parallel.map_items(fn, items, context, setup)` runs independent items in worker processes
+  (`spawn`), each building its context once from `setup` (usually `parallel.rebuild_model(path)`:
+  rebuilding is cheaper than sending a large model). Used by the workspace map, the Latin-hypercube
+  samples of the geometry search and the print-settings study. Every item runs the same code on the
+  same inputs as in a serial run, so results are identical. `SOFTROBOT_SIM_WORKERS` sets the number of
+  workers (1 = off); if workers cannot be started the items run in the calling process. The frozen
+  exe calls `multiprocessing.freeze_support()` first (`packaging/exe_entry.py`).
+- Load sweeps stay serial: each step starts from the previous solution.
+
 ### 10. Outputs
 - `report.py` writes a Markdown report with dark-theme figures to `results/<part>/`.
 - `print_study.py` runs the print-settings study (virtual re-slices → sweeps → comparison table).
@@ -221,7 +238,8 @@ The server only answers requests addressed to `localhost`/`127.0.0.1`/`::1` (no 
 refuses POSTs that carry another site's `Origin`, so web pages open in the user's browser cannot drive
 it; the slicer hook and the command line send no `Origin` and are allowed. Script errors in the page
 are posted to `/api/clientlog` and end up in the terminal or `app.log`.
-Long tasks run as a single background `Job`; the front end polls `/api/job` for log lines and progress.
+Long tasks run as a single background `Job`; the front end polls `/api/job` for log lines, progress
+(0–1, or `null` while the current step's length is unknown) and `phase` (what is happening now).
 
 | Method | Endpoint | Purpose |
 |---|---|---|

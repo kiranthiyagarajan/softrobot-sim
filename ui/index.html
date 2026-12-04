@@ -157,12 +157,17 @@
             <button class="btn small" data-quick="designs/tdcr3d_custom_tendons.toml" title="3-D robot, two segments, every tendon placed individually (open Simulation > Tendons... to see them), about 5 s">3-D, two segments</button>
             <button class="btn small" data-quick="examples/files/tdcr_tapered_2seg.stl" title="Tapered mesh with six tendons following its holes, about 10 s">Tapered mesh</button>
             <button class="btn small" data-quick="examples/files/tdcr_tpu95.gcode.3mf" title="Sliced Bambu Studio file, about 30 s">Sliced TDCR</button>
-            <button class="btn small" data-quick="examples/files/coli_tdcr_h2d.gcode.3mf" title="Published robot (CoLI, PLA + TPU 95A), voxelises in about 3-4 min">CoLI (published)</button>
+            <button class="btn small" data-quick="examples/files/coli_tdcr_h2d.gcode.3mf" title="Published robot (CoLI, PLA + TPU 95A), voxelises in about 2 min">CoLI (published)</button>
           </div>
           <div class="links"><a href="#" data-act-link="validation">How accurate is it?</a> · <a href="#" data-act-link="keys">Controls</a> · <a href="/docs/TUTORIALS.md" target="_blank">Tutorials</a> · <a href="/docs/USER_GUIDE.md" target="_blank">User guide</a></div>
         </div>
       </div>
-      <div class="busy-veil" id="busy"><div class="busy-card"><div class="spinner"></div><div id="busyLbl">Working…</div><div class="muted" id="busyTime"></div></div></div>
+      <div class="busy-veil" id="busy"><div class="busy-card">
+        <div id="busyLbl">Working…</div>
+        <div class="pbar indet" id="busyBar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+        <div class="busy-row"><span id="busyPct"></span><span id="busyPhase"></span></div>
+        <div class="muted" id="busyTime"></div>
+      </div></div>
       <div class="hover-tip" id="hoverTip"></div>
       <div class="world-ctrl">
         <button class="play" id="playBtn" title="Play / pause (Space)">

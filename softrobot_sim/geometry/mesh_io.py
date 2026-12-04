@@ -113,6 +113,8 @@ def read_3mf(path) -> ProjectFile:
                 pf.settings = json.loads(z.read(cfg).decode(errors="replace"))
             except json.JSONDecodeError:
                 pass
+    if pf.gcode_text is not None:
+        return pf          # sliced: the toolpaths are the part; the meshes in the file are not needed
     # ---------------- extruder assignment metadata
     obj_ex, part_ex, part_type = {}, {}, {}
     prusa_vol = {}

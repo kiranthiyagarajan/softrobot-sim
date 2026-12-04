@@ -34,6 +34,7 @@ import numpy as np
 from softrobot_sim.loader import build
 from softrobot_sim.report import write_report
 from softrobot_sim.analysis import interp_load_for_angle
+from softrobot_sim import progress as prog
 
 
 def main(argv=None):
@@ -55,12 +56,34 @@ def main(argv=None):
     g3.add_argument("--payload", type=float, default=None, help="tip payload [g] (default [loads] payload_g)")
     g3.add_argument("--workspace", action="store_true", help="map the reachable workspace and payload stiffness")
     g3.add_argument("--samples", type=int, help="workspace samples (default [workspace] samples)")
+    ap.add_argument("--no-progress", action="store_true", help="no progress bar on the terminal")
     a = ap.parse_args(argv)
+    prog.utf8_output()
     from softrobot_sim.paths import resolve_input
     a.input = str(resolve_input(a.input))
+    with prog.terminal(False if a.no_progress else None):
+        return _run(a)
 
+
+def _plan(a):
+    """Share of the progress bar for each part of the run (rough relative durations)."""
+    geometry = not a.input.lower().endswith(".toml")
+    w = {"build": 1.0 if geometry else 0.08, "export": 0.05 if a.export_stl else 0.0, "sweep": 0.5,
+         "stiffness": 0.25, "creep": 0.15 if a.creep else 0.0, "workspace": 2.5 if a.workspace else 0.0,
+         "report": 0.12}
+    tot, at, out = sum(w.values()), 0.0, {}
+    for k, v in w.items():
+        out[k] = (at / tot, (at + v) / tot)
+        at += v
+    return out
+
+
+def _run(a):
+    P = _plan(a)
+    st = lambda k, label, indet=False: prog.stage(*P[k], label, indeterminate=indet)  # noqa: E731
     verbose = not a.quiet
-    kind, model, study, cfg = build(a.input, a.config, verbose=verbose)
+    with st("build", "Loading " + Path(a.input).name):
+        kind, model, study, cfg = build(a.input, a.config, verbose=verbose)
     name = Path(a.input).name.split(".")[0]
     out = Path(a.out or Path("results") / name)
     out.mkdir(parents=True, exist_ok=True)
@@ -76,7 +99,7 @@ def main(argv=None):
         if vm is None:
             from softrobot_sim.geometry.parametric import tdcr_voxels
             vm = tdcr_voxels(cfg)
-        for t in sorted(vm.frac):
+        for t in prog.each(sorted(vm.frac), lambda i, n: f"Writing STL {i + 1} of {n}"):
             fn = out / f"{name}_extruder{t+1}_{vm.tool_material.get(t, 'mat')}.stl"
             n = export_stl(vm, fn, tool=t)
             print(f"wrote {fn} ({n} triangles)")
@@ -85,6 +108,8 @@ def main(argv=None):
 
     print(f"\nRunning load sweep ...")
     seg = (a.segment - 1) if a.segment else None
+    sweep_stage = st("sweep", "Sweeping loads")
+    sweep_stage.__enter__()
     if getattr(model, "is3d", False):
         pl = a.payload if a.payload is not None else 0.0
         sw = model.sweep_result(F_max=a.max_load, steps=a.steps, direction_deg=a.direction, segment=seg,
@@ -99,6 +124,7 @@ def main(argv=None):
         sw = study.sweep(max_load=a.max_load, steps=a.steps, verbose=verbose)
         title = f"{'Pneumatic actuator' if model.type == 'pneumatic' else 'TDCR'} - {name}"
         stiff = study.tip_stiffness
+    sweep_stage.__exit__(None, None, None)
     if not sw.steps:
         print("No equilibrium found even at the first load step.")
         return 1
@@ -123,8 +149,9 @@ def main(argv=None):
         lines.append(f"Governing limit: {G['label']} at {G['load']:.3g} {sw.load_unit} "
                      f"-> max usable bending angle {G['angle']:.1f} deg  ({G.get('where','')})")
     try:
-        k0 = stiff(0.0)
-        kg = stiff(lim[g]["load"]) if g else float("nan")
+        with st("stiffness", "Tip stiffness"):
+            k0 = stiff(0.0)
+            kg = stiff(lim[g]["load"]) if g else float("nan")
         lines.append(f"Lateral tip stiffness: {k0:.3f} N/mm unloaded, {kg:.3f} N/mm at the limit load")
         R["tip_stiffness_N_per_mm"] = {"unloaded": k0, "at_limit": kg}
     except Exception as e:  # noqa
@@ -160,7 +187,8 @@ def main(argv=None):
         else:
             lc = model.load_case(ref_load) if kind == "parametric_tdcr" else study.load_case(ref_load)
             solve = lambda: model.rod.solve(lc)  # noqa: E731
-        cr = creep_response(model.rod, solve)
+        with st("creep", "Creep under a held load"):
+            cr = creep_response(model.rod, solve)
         lines.append(f"Creep under a held {ref_load:.3g} {sw.load_unit}: " + ", ".join(
             f"{lb} {r['angle']:.1f} deg" for lb, r in zip(HOLD_LABELS, cr) if r["ok"]))
         R["creep"] = {"held_load": ref_load,
@@ -174,7 +202,10 @@ def main(argv=None):
         n = int(a.samples or cfg.get("workspace", {}).get("samples", 150))
         pl = a.payload if a.payload is not None else float(cfg.get("loads", {}).get("payload_g", 0.0))
         print(f"\nWorkspace: {n} samples" + (f", payload {pl:g} g" if pl else "") + " ...")
-        ws = model.workspace(samples=n, payload_g=pl, log=print if verbose else None)
+        from softrobot_sim import parallel
+        with st("workspace", f"Workspace: {n} poses"):
+            ws = model.workspace(samples=n, payload_g=pl, log=print if verbose else None,
+                                 setup=(parallel.rebuild_model, (a.input, a.config, None)))
         plot_workspace(ws, out / "workspace.png", title=cfg.get("name", name))
         (out / "workspace.json").write_text(json.dumps(clean(ws)), encoding="utf-8")
         sm = ws["summary"]
@@ -187,7 +218,8 @@ def main(argv=None):
         print("\n".join(wl))
         R["workspace"] = sm
         extra += ["## Workspace", ""] + [f"- {l}" for l in wl] + ["", "![workspace](workspace.png)", ""]
-    rep = write_report(sw, model, out, title, extra_lines=extra)
+    with st("report", "Drawing figures and writing the report", indet=True):
+        rep = write_report(sw, model, out, title, extra_lines=extra)
     import json
     from softrobot_sim.server_api import clean
     R["report"] = str(rep)

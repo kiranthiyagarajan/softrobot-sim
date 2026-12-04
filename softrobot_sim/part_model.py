@@ -25,6 +25,7 @@ from .section import Section
 from .rod import Rod, Element, LoadCase, Tendon
 from .failure import PrintContext, kt_notch_bending, kt_inner_corner, layer_normal_for
 from .analysis import run_sweep, find_limits
+from . import progress as prog
 
 
 DEFAULT_CFG = {
@@ -81,9 +82,11 @@ class PartModel:
         self._materials(material_overrides or {})
         self._orient()
         self._slices()
-        self._voids()
+        with prog.stage(0.0, 0.3, "Finding holes and chambers"):
+            self._voids()
         self._frame()
-        self._build_sections()
+        with prog.stage(0.3, 1.0, "Building cross-sections"):
+            self._build_sections()
         self._ctx()
         self.rod = Rod(self.elements, base_angle_deg=float(self.cfg["loads"].get("base_angle_deg", 90.0)),
                        ds_max=10.0)   # one integration step per slice element
@@ -226,17 +229,26 @@ class PartModel:
         self.voids = []
         tc = self.cfg["tendons"]
         cell = self.cell
-        for i in range(1, n + 1):
-            m = lab == i
-            per = m.sum(axis=(1, 2))
-            ks = np.nonzero(per)[0]
-            areas = (m * cell[None]).sum(axis=(1, 2))[ks]
+        # each void is measured inside its bounding box (the same sums as over the whole part, without
+        # touching every voxel once per void: sliced prints have hundreds of small infill voids)
+        for i, box in enumerate(ndimage.find_objects(lab), start=1):
+            if box is None:
+                continue
+            mb = lab[box] == i
+            cb = cell[box[1:]][None]
+            per = mb.sum(axis=(1, 2))
+            kl = np.nonzero(per)[0]
+            ks = kl + box[0].start
+            areas = (mb * cb).sum(axis=(1, 2))[kl]
             span = len(ks) / ns
             ma = float(areas.mean())
             if ma < 0.05:
                 continue
-            cu = float((m * self.UU[None] * cell[None]).sum() / (m * cell[None]).sum())
-            cv = float((m * self.VV[None] * cell[None]).sum() / (m * cell[None]).sum())
+            w = (mb * cb).sum()
+            cu = float((mb * self.UU[box[1:]][None] * cb).sum() / w)
+            cv = float((mb * self.VV[box[1:]][None] * cb).sum() / w)
+            m = np.zeros(H.shape, bool)
+            m[box] = mb
             self.voids.append(Void("other", (int(ks[0]), int(ks[-1])), span, ma, np.array([cu, cv]), m))
         # merge collinear segments of one lumen (a lumen interrupted by notch / disk gaps)
         if self.type == "tdcr":
@@ -380,6 +392,7 @@ class PartModel:
         self.slice_kind = []
         max_cav = float((cav_mask * self.cell[None]).sum(axis=(1, 2)).max()) if cav_mask.any() else 0.0
         for k in range(ns):
+            prog.step(k, ns, f"Cross-section {k + 1} of {ns}")
             maps = [(self.tool_mat[t], self.F[t][k]) for t in tools]
             cm = contact[k]
             sec = Section.from_maps(f"slice{k}", self.Ysec, self.Zsec, self.cell, maps,
