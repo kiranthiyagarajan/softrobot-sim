@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .rod import LoadCase, Tendon
+from .rod import LoadCase, Tendon, rod_tip_stiffness
 from .analysis import run_sweep, find_limits
 from .pneumatic import PneumaticAnalysis
 
@@ -109,13 +109,9 @@ class PartStudy:
         sw.warnings = list(pm.warnings)
         return sw
 
-    def tip_stiffness(self, v, dF=0.05):
-        s0 = self.pm.rod.solve(self.load_case(v))
-        th = s0.theta[-1]
-        nvec = np.array([-math.sin(th), math.cos(th)])
-        s1 = self.pm.rod.solve(self.load_case(v, tip_force=tuple(dF * nvec)), m0_guess=getattr(s0, "m0", None))
-        d = float(np.dot(s1.tip - s0.tip, nvec))
-        return dF / d if d > 1e-12 else float("nan")
+    def tip_stiffness(self, v, dF=None):
+        return rod_tip_stiffness(self.pm.rod, self.pm.rod.solve(self.load_case(v)),
+                                 lambda f: self.load_case(v, tip_force=f), dF)
 
     def blocked_force(self, v):
         """Force normal to the straight axis at the tip that keeps the tip on the axis."""

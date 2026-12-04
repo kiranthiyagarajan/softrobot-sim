@@ -83,6 +83,39 @@ class RodSolution:
         return np.array([self.x[-1], self.y[-1]])
 
 
+def probe_force(elements, EI=None, frac=0.002, cap=0.05):
+    """Tip force [N] for a finite-difference stiffness probe: the force that deflects the straight
+    robot (cantilever, initial moduli) by about frac * length, at most cap. A fixed probe force
+    is far outside the linear range of very soft robots and makes the stiffness meaningless
+    (or the solver wander between equilibria). EI(el) gives an element's bending stiffness
+    (default: the planar section's EI0)."""
+    L = elements[-1].s1
+    c = 0.0                                   # tip compliance: integral of (L - s)^2 / EI ds
+    for el in elements:
+        ei = EI(el) if EI is not None else el.section.EI0
+        if ei > 0:
+            c += ((L - el.s0) ** 3 - (L - el.s1) ** 3) / (3.0 * ei)
+    if not (c > 0 and math.isfinite(c)):
+        return cap
+    return min(cap, frac * L / c)
+
+
+def rod_tip_stiffness(rod, s0, case_with_tip_force, dF=None):
+    """Planar lateral tip stiffness [N/mm] around the equilibrium s0: a small tip force normal to
+    the tip tangent; case_with_tip_force((fx, fy)) gives the load case with it added."""
+    if dF is None:
+        dF = probe_force(rod.elements)
+    th = s0.theta[-1]
+    nvec = np.array([-math.sin(th), math.cos(th)])
+    f = dF * nvec
+    guess = getattr(s0, "m0", None)
+    if guess is not None:                     # + moment of the probe force about the base
+        guess = guess + s0.tip[0] * f[1] - s0.tip[1] * f[0]
+    s1 = rod.solve(case_with_tip_force(tuple(f)), m0_guess=guess)
+    d = float(np.dot(s1.tip - s0.tip, nvec))
+    return dF / d if (s1.ok and d > 1e-12) else float("nan")
+
+
 class Rod:
     def __init__(self, elements: list[Element], base_angle_deg=90.0, ds_max=0.5):
         self.elements = elements

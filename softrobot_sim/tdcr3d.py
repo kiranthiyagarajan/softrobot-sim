@@ -37,9 +37,10 @@ import time
 
 import numpy as np
 
-from .analysis import contact_state
+from .analysis import contact_state, self_contact
 from .failure import MODE_LABEL
-from .rod3d import Rod3D, LoadCase3D, Tendon3D, evaluate_3d, planar_equivalent
+from .rod import probe_force
+from .rod3d import Rod3D, LoadCase3D, Tendon3D, evaluate_3d, planar_equivalent, fibers2d
 from .section import circle
 from .tdcr import TDCRModel
 from . import tendons as tdn
@@ -217,19 +218,22 @@ class Multi3D:
                 break
             m0 = sol.m0
             a, closed, where = self.assess(sol)
-            st.append(StepResult(float(F), sol, a, float(sol.tip_angle_deg), sol.tip, bool(closed), where))
+            touch, twhere = self_contact(self.rod, sol)
+            st.append(StepResult(float(F), sol, a, float(sol.tip_angle_deg), sol.tip, bool(closed), where, twhere))
             if verbose:
                 gm, gu = a.governing()
                 print(f"  tendon force={F:8.3f} N: angle={sol.tip_angle_deg:7.2f} deg toward "
-                      f"{(sol.bend_direction_deg + self.dir_offset) % 360:6.1f} deg, max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else ""))
+                      f"{(sol.bend_direction_deg + self.dir_offset) % 360:6.1f} deg, max util={gu:5.2f} ({gm})"
+                      + ("  [gap closed]" if closed else "") + ("  [touches itself]" if touch else ""))
         sw = SweepResult("tendon force", "N", st)
         find_limits(sw, F_max)
         sw.warnings = list(self.warnings)
         return sw
 
-    def tip_stiffness(self, F, direction_deg=0.0, segment=None, dF=0.05):
+    def tip_stiffness(self, F, direction_deg=0.0, segment=None, dF=None):
         """Lateral tip stiffness [N/mm] at command F, for a small tip force perpendicular to the tip
-        tangent inside the bending plane (the softest direction for a bent robot)."""
+        tangent inside the bending plane (the softest direction for a bent robot). The probe force
+        is scaled to the robot (rod.probe_force) so that it stays in the linear range."""
         act = self.actuation(F, direction_deg, segment)
         s0 = self.solve(act)
         R0 = s0.R[0]
@@ -238,9 +242,13 @@ class Multi3D:
         t = s0.tip_direction
         nvec = bend - (bend @ t) * t
         nvec /= np.linalg.norm(nvec)
-        s1 = self.rod.solve(self.load_case(act, tip_force=dF * nvec), m0_guess=s0.m0)
+        if dF is None:
+            dF = probe_force(self.rod.elements, lambda el: min(fibers2d(el.section).EIy, fibers2d(el.section).EIz))
+        f = dF * nvec
+        guess = s0.m0 + np.cross(s0.tip - s0.r[0], f)       # + moment of the probe force about the base
+        s1 = self.rod.solve(self.load_case(act, tip_force=f), m0_guess=guess)
         d = float(np.dot(s1.tip - s0.tip, nvec))
-        return dF / d if d > 0 else float("nan")
+        return dF / d if (s1.ok and d > 1e-12) else float("nan")
 
     # ---------------------------------------------------------------- workspace & payload map
     def workspace(self, samples=200, payload_g=0.0, gravity=False, seed=1, progress=None, log=print):
@@ -265,7 +273,8 @@ class Multi3D:
                 a, closed, _ = self.assess(sol)
                 gm, gu = a.governing()
                 rec.update(tip=sol.tip.tolist(), direction=sol.tip_direction.tolist(),
-                           angle=sol.tip_angle_deg, util=float(gu), governing=gm, contact=bool(closed))
+                           angle=sol.tip_angle_deg, util=float(gu), governing=gm, contact=bool(closed),
+                           self_contact=bool(self_contact(self.rod, sol)[0]))
                 if payload_g:
                     F = np.array([0.0, -payload_g * G_MM, 0.0])
                     guess = sol.m0 + np.cross(sol.tip - sol.r[0], F)

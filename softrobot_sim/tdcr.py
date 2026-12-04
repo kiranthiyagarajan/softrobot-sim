@@ -16,7 +16,7 @@ import numpy as np
 
 from .materials import get_material, get_interface
 from .section import Section, rect, circle, above, below
-from .rod import Rod, Element, LoadCase, Tendon
+from .rod import Rod, Element, LoadCase, Tendon, rod_tip_stiffness
 from .failure import (PrintContext, layer_normal_for, kt_notch_bending, kt_shoulder_bending)
 from .analysis import run_sweep, find_limits, interp_load_for_angle
 
@@ -290,14 +290,10 @@ class TDCRModel:
         sw.warnings = list(self.warnings)
         return sw
 
-    def tip_stiffness(self, F, dF=0.05):
+    def tip_stiffness(self, F, dF=None):
         """Lateral tip stiffness [N/mm] at tendon force F (finite difference)."""
-        s0 = self.rod.solve(self.load_case(F))
-        th = s0.theta[-1]
-        nvec = np.array([-math.sin(th), math.cos(th)])
-        s1 = self.rod.solve(self.load_case(F, tip_force=tuple(dF * nvec)))
-        d = np.dot(s1.tip - s0.tip, nvec)
-        return dF / d if d > 0 else float("nan")
+        return rod_tip_stiffness(self.rod, self.rod.solve(self.load_case(F)),
+                                 lambda f: self.load_case(F, tip_force=f), dF)
 
     def describe(self):
         g = self.d["geometry"]; bb = self.d["backbone"]

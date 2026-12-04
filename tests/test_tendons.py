@@ -230,6 +230,74 @@ def test_cli_part_with_tendons():
     assert (HOME / "res" / "report.md").is_file()
 
 
+def test_tip_stiffness_very_soft_robot():
+    """A 1 mm notch ligament in TPU: a fixed 0.05 N probe curled the robot past its start (NaN,
+    ~50 rod integrations). The scaled probe gives cantilever theory for the straight robot and
+    needs only a handful of integrations, also for the bent robot."""
+    import time
+    from softrobot_sim.rod import probe_force
+    from softrobot_sim.rod3d import fibers2d
+    text = (ROOT / "designs" / "tdcr_notched_tpu95.toml").read_text(encoding="utf-8")
+    text = text.replace("height = 8.0", "height = 6.0").replace("width = 8.0", "width = 6.0")
+    text += tdn.blocks([dict(name="a", angle_deg=0.0, radius=2.5, max_force=6.0),
+                        dict(name="b", angle_deg=180.0, radius=2.5, max_force=6.0)])
+    p = HOME / "soft_notched.toml"
+    p.write_text(text, encoding="utf-8")
+    kind, m, _, _ = build(str(p), verbose=False)
+    assert kind == "tdcr3d"
+    calls = [0]
+    orig = m.rod._integrate
+
+    def counted(*a, **k):
+        calls[0] += 1
+        return orig(*a, **k)
+    m.rod._integrate = counted
+    L = m.rod.elements[-1].s1
+    k_theory = probe_force(m.rod.elements, lambda el: fibers2d(el.section).EIy, frac=1.0, cap=1e9) / L
+    k0 = m.tip_stiffness(0.0)
+    assert abs(k0 / k_theory - 1) < 0.01, (k0, k_theory)
+    assert calls[0] <= 10, calls[0]
+    calls[0] = 0
+    t = time.time()
+    k3 = m.tip_stiffness(3.0)                              # curled by > 300 deg
+    assert k3 > 0 and calls[0] <= 12 and time.time() - t < 30, (k3, calls[0])
+
+
+def test_self_contact_exact_circle():
+    """Uniform 8 mm robot, pure tip moment: an exact circle. Its ends are 2 R sin(theta/2) apart
+    (R = L / theta): 8.99 mm at 330 deg (> 2 x 4 mm, free), 6.03 mm at 340 deg (touching).
+    The same in 3-D (outer radius of the 8 x 8 mm square = 5.66 mm: touching from 323 deg)."""
+    import math
+    from scipy.optimize import brentq
+    from softrobot_sim.analysis import self_contact
+    from softrobot_sim.rod import LoadCase
+    from softrobot_sim.rod3d import LoadCase3D
+    text = (ROOT / "designs" / "tdcr_notched_tpu95.toml").read_text(encoding="utf-8")
+    p = HOME / "uniform.toml"
+    p.write_text(text.replace('layout = "notched"', 'layout = "uniform"'), encoding="utf-8")
+    kind, m, _, _ = build(str(p), verbose=False)
+    assert kind == "parametric_tdcr"
+
+    hi = 4 * m.rod.elements[0].section.EI0 * math.radians(360) / 100      # 4 x the linear moment for 360 deg
+
+    def at(deg):
+        M = brentq(lambda M: m.rod.solve(LoadCase(tip_moment=M)).tip_angle_deg - deg, 0.0, hi, xtol=1e-6)
+        return m.rod.solve(LoadCase(tip_moment=M))
+    for deg, touching in ((330, False), (340, True)):
+        sol = at(deg)
+        th = math.radians(deg)
+        gap = float(math.hypot(sol.x[-1] - sol.x[0], sol.y[-1] - sol.y[0]))
+        Ld = 100 * (1 + float(sol.eps0.mean()))                              # extensible rod
+        assert abs(gap - 2 * (Ld / th) * math.sin(th / 2)) < 0.05, (gap, Ld)  # it is a circle
+        assert self_contact(m.rod, sol)[0] == touching, (deg, self_contact(m.rod, sol))
+    from softrobot_sim.rod3d import Rod3D
+    r3 = Rod3D.from_planar(m.rod)
+    for deg, touching in ((318, False), (328, True)):
+        M = brentq(lambda M: r3.solve(LoadCase3D(tip_moment=(0, 0, M))).tip_angle_deg - deg, 0.0, hi, xtol=1e-6)
+        sol = r3.solve(LoadCase3D(tip_moment=(0, 0, M)))
+        assert self_contact(r3, sol)[0] == touching, (deg, self_contact(r3, sol))
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

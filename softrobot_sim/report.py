@@ -17,6 +17,7 @@ MODE_COLORS = {
     "interlayer_shear": "#b18cff", "debond": "#ff7ad9", "tendon_cutting": "#c4c4c4",
     "anchor_pullout": "#d4d65a", "corner_layer_separation": "#3fd0d8", "wall_rupture": "#5aa9ff",
     "wall_layer_separation": "#5fd07a", "ballooning": "#f2f2f2", "contact": "#9ad0ff",
+    "self_contact": "#ff9f43",
 }
 FAIL_RED = "#e5484d"
 

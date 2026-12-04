@@ -159,6 +159,9 @@ reload · `?` shortcuts · `Esc` close/clear.
   needed** for it:
   - a failure mode reaching 1.0;
   - **gap closure** (notches or disks touch, a geometric limit);
+  - **self-contact** (the robot curls round onto itself, or its disks hit each other). The model has
+    no contact forces between distant parts of the robot, so results beyond this point are not
+    physical;
   - the end of the load range.
 
   Press `L` to jump to that limit.

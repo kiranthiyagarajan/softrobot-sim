@@ -18,6 +18,7 @@ class StepResult:
     tip: np.ndarray
     contact: bool
     contact_where: str = ""
+    self_contact: str = ""          # where the robot touches itself ("" = it does not)
 
 
 @dataclass
@@ -78,6 +79,50 @@ def contact_state(rod, sol):
     return False, ""
 
 
+def _outer_radius(sec, three_d):
+    """Largest distance of solid material from the section's reference line (cached)."""
+    key = "_rho3" if three_d else "_rho2"
+    r = getattr(sec, key, None)
+    if r is None:
+        if three_d:
+            from .rod3d import fibers2d
+            r = max((float(np.hypot(y, z).max()) for m, y, z, A in fibers2d(sec).groups
+                     if not getattr(m, "is_contact", False)), default=0.0)
+        else:
+            lo, hi = sec.y_extent()
+            r = float(max(-lo, hi))
+        setattr(sec, key, r)
+    return r
+
+
+def self_contact(rod, sol, max_points=400):
+    """Does the robot touch itself (curled round onto its own body, disks hitting each other)?
+    Two cross-sections far apart along the robot (arc distance > pi (rho_i + rho_j), so that
+    neighbours and ordinary bending do not count) whose centres are closer than rho_i + rho_j,
+    rho = outer radius of the section (a circle around the centre line in 3-D: conservative for
+    flat sections). The model has no contact forces, so results beyond this point are not
+    physical. Returns (True, where) or (False, "")."""
+    three = hasattr(sol, "r")
+    P = np.asarray(sol.r, float) if three else np.column_stack([sol.x, sol.y])
+    s = np.asarray(sol.s, float)
+    if len(s) < 3 or not np.all(np.isfinite(P)):
+        return False, ""
+    idx = np.unique(np.append(np.arange(0, len(s), max(1, len(s) // max_points)), len(s) - 1))
+    P, s = P[idx], s[idx]
+    bounds = np.array([el.s1 for el in rod.elements])
+    ie = np.minimum(np.searchsorted(bounds, s - 1e-9), len(rod.elements) - 1)
+    rho = np.array([_outer_radius(rod.elements[i].section, three) for i in ie])
+    D = np.linalg.norm(P[:, None, :] - P[None, :, :], axis=-1)
+    R = rho[:, None] + rho[None, :]
+    hit = (D < R) & (np.abs(s[:, None] - s[None, :]) > math.pi * R)
+    if not hit.any():
+        return False, ""
+    pen = np.where(hit, R - D, -np.inf)
+    i, j = np.unravel_index(int(np.argmax(pen)), pen.shape)
+    i, j = min(i, j), max(i, j)
+    return True, f"s={s[i]:.1f} mm touches s={s[j]:.1f} mm"
+
+
 def run_sweep(rod, make_lc, values, ctx, load_name, load_unit, extra_checks=None, verbose=False,
               angle_sign=1.0):
     steps = []
@@ -95,11 +140,13 @@ def run_sweep(rod, make_lc, values, ctx, load_name, load_unit, extra_checks=None
             for mode, (u, d) in extra_checks(v, sol).items():
                 a.extra[mode] = (u, d)
         closed, where = contact_state(rod, sol)
-        steps.append(StepResult(v, sol, a, angle_sign * sol.tip_angle_deg, sol.tip, closed, where))
+        touch, twhere = self_contact(rod, sol)
+        steps.append(StepResult(v, sol, a, angle_sign * sol.tip_angle_deg, sol.tip, closed, where, twhere))
         if verbose:
             gm, gu = a.governing()
             print(f"  {load_name}={v:8.3f} {load_unit}: angle={angle_sign*sol.tip_angle_deg:7.2f} deg, "
-                  f"max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else ""))
+                  f"max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else "")
+                  + ("  [touches itself]" if touch else ""))
     return SweepResult(load_name, load_unit, steps)
 
 
@@ -135,6 +182,13 @@ def find_limits(sw: SweepResult, actuator_limit_value):
         x = L[i] if i == 0 else 0.5 * (L[i - 1] + L[i])
         lim["contact"] = dict(load=x, angle=float(np.interp(x, L, A)), where=sw.steps[i].contact_where,
                               label="Gap closure (notches/disks touch)", kind="geometry")
+    touch = [i for i, s in enumerate(sw.steps) if getattr(s, "self_contact", "")]
+    if touch:
+        i = touch[0]
+        x = L[i] if i == 0 else 0.5 * (L[i - 1] + L[i])
+        lim["self_contact"] = dict(load=x, angle=float(np.interp(x, L, A)), where=sw.steps[i].self_contact,
+                                   label="Self-contact (the robot touches itself; no contact forces beyond)",
+                                   kind="geometry")
     lim["actuator"] = dict(load=L[-1], angle=float(A[-1]), where="end of sweep",
                            label=f"Max {sw.load_name} simulated ({actuator_limit_value:g} {sw.load_unit})",
                            kind="actuator")
