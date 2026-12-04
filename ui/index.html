@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SoftRobot Sim</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/fonts.css">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23f58113'/%3E%3Cpath d='M7 20 C7 12 9 7 17 5' stroke='%23151515' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
@@ -63,6 +62,7 @@
         <button data-act="keys">Keyboard &amp; mouse <kbd>?</kbd></button>
         <hr>
         <button data-act="docs">User guide (docs/USER_GUIDE.md)</button>
+        <button data-act="shortcut">Add to desktop &amp; Start menu</button>
         <button data-act="about">About</button>
       </div>
     </div>
@@ -347,9 +347,9 @@
 <div class="modal-veil" id="modal"><div class="modal"><div class="modal-head"><span id="modalTitle"></span><span class="sp"></span><button class="icon-btn" id="modalClose" title="Close (Esc)">✕</button></div><div class="modal-body" id="modalBody"></div></div></div>
 <input type="file" id="csvInput" class="hidden" accept=".csv,.txt">
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/chart.umd.min.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
