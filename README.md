@@ -113,7 +113,7 @@ python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 120 --max-fo
 Each `simulate.py` run writes `report.md` and `results.json` (key numbers for scripts) to `results/<name>/`.
 
 Simulate every file you slice: add `softrobot-slicer-hook --launch` (or the source / exe command in
-[docs/USER_GUIDE.md](docs/USER_GUIDE.md#slicer-integration)) as a post-processing script in OrcaSlicer,
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md#13-slicer-integration)) as a post-processing script in OrcaSlicer,
 Bambu Studio or PrusaSlicer.
 
 ## Validation
@@ -132,8 +132,11 @@ accuracy**.
 | Virtual slicer | real Bambu Studio slices | bend angle within 1–5 % |
 | Material library | Bambu / NinjaTek datasheets | consistent; interlayer strength factor conservative |
 
-All of these used **uncalibrated** library materials. Failure *loads* have not been validated against
-measured failures (none are published for printed TDCRs), so calibrate them with your own prints.
+All of these used **uncalibrated** library materials. Not yet compared with measurements: failure
+*loads* (none are published for printed TDCRs), fatigue and creep coefficients (placeholders), the
+pressure–angle response of printed pneumatic actuators, and the measured 3-D shapes of printed
+multi-segment robots (the 3-D solver itself is verified against exact solutions). Calibrate these with
+your own prints; see [docs/VALIDATION.md](docs/VALIDATION.md#known-limitations-what-is-not-validated).
 
 ## Documentation
 
@@ -192,9 +195,11 @@ docs/                 documentation
 
 ## Credits and license
 
-- MIT licensed, see [LICENSE](LICENSE).
+- MIT licensed, see [LICENSE](LICENSE). Third-party files and their licences are listed in
+  [THIRD_PARTY.md](THIRD_PARTY.md).
 - The CoLI model in `examples/files/coli_tdcr_h2d.*` is © Tang & Xiao, Apache-2.0
   ([github.com/TangRobot/CoLI](https://github.com/TangRobot/CoLI)); see `validation/coli/SOURCE.md`.
 - The cantilever data was digitised from Gallup et al., *Polymers* 2023 (CC BY 4.0).
 
-If you use SoftRobot Sim in research, please cite this repository and the validation sources you rely on.
+If you use SoftRobot Sim in research, please cite it (GitHub's **Cite this repository** button uses
+[CITATION.cff](CITATION.cff)) and the validation sources you rely on.

@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Design analysis for 3-D printed TPU soft robots (tendon-driven and pneumatic) straight from the sliced file: bending, failure, fatigue, creep, 3-D multi-segment, inverse design."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY.md"]
 authors = [{ name = "kiranthiyagarajan" }]
 requires-python = ">=3.11"
 dependencies = ["numpy>=2.1", "scipy>=1.14", "matplotlib>=3.9", "Pillow>=10.0", "pywebview>=6.0"]

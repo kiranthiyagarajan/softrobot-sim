@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use SoftRobot Sim in your research, please cite it as below."
+type: software
+title: "SoftRobot Sim: design analysis for 3-D printed soft continuum robots from the sliced file"
+abstract: >-
+  Simulates 3-D printed TPU (and TPU + PLA/PETG) tendon-driven and pneumatic continuum robots
+  as printed, from the slicer's toolpaths: large-deflection Cosserat rod mechanics with nonlinear
+  multi-material sections, failure, fatigue and creep estimates, 3-D multi-segment robots and
+  workspace maps, inverse design of geometry and print settings, and calibration from test prints.
+authors:
+  - alias: kiranthiyagarajan
+version: 0.3.0
+license: MIT
+repository-code: "https://github.com/kiranthiyagarajan/softrobot-sim"
+url: "https://github.com/kiranthiyagarajan/softrobot-sim"
+keywords:
+  - soft robotics
+  - continuum robot
+  - tendon-driven continuum robot
+  - pneumatic actuator
+  - 3D printing
+  - TPU
+  - FDM
+  - Cosserat rod
+  - simulation

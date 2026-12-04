@@ -241,11 +241,26 @@ The fit recovers 0.795 and μ = 0.183.
 
 ## Known limitations (what is not validated)
 
+Not yet compared with measurements:
+
 - **Failure loads.** No published dataset with measured layer-separation or tearing loads of printed
-  TDCRs was found. Calibrate them with `calibrate.py failure` once a print fails.
+  TDCRs was found. Calibrate them with `calibrate.py failure` once a print fails. Failure *locations*
+  and the *ranking* of designs are more reliable than absolute failure loads.
+- **Fatigue and creep.** The laws (Lake–Thomas crack growth, Basquin–Goodman, log-time creep) are
+  standard forms, but their coefficients are placeholders. Only the calibration routines are checked
+  (section A, synthetic data). Calibrate with your own cyclic and hold tests
+  (see [TEST_PROCEDURE.md](TEST_PROCEDURE.md)).
 - **Pneumatic actuators.** Only the pressure-cavity mechanics (A5) is verified. The pressure–angle
   response of a printed PneuNet has not been compared with measurements.
-- **Model scope.** Planar bending only (no torsion or out-of-plane loads), quasi-static (no creep,
-  hysteresis or fatigue), beam-section theory with stress-concentration factors (no resolved 3-D
-  stresses).
-- **Contact.** After gaps close, the contact model is approximate.
+- **3-D and multi-segment robots.** The spatial solver is verified against exact and independent
+  solutions (A8–A12), but no measured 3-D shapes of a printed multi-segment robot have been compared:
+  the published printed robots tracked with motion capture do not release their data.
+
+Outside the model (see also "Limits of the model" in the README):
+
+- **Quasi-static.** No inertia, vibration or time response; tendon friction is modelled for pulling,
+  not for releasing (no hysteresis). Recovery and Mullins softening are not modelled.
+- **Beam-section theory.** Local 3-D effects use stress-concentration factors and Neuber's rule, not
+  resolved FE stresses. Torsional stiffness of non-circular sections is approximate.
+- **Contact.** After gaps close, the contact model is approximate. Self-contact is detected and reported
+  as a limit, but not resolved, and there is no contact with other objects.
