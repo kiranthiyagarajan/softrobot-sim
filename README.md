@@ -97,6 +97,10 @@ are tested on Windows, macOS and Linux for every change, with the oldest and new
 Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto the left panel.
 `--browser` opens the app in your web browser instead of its own window.
 
+**New to it?** The [tutorials](docs/TUTORIALS.md) take you from a first simulation (5 minutes) to your
+own printed robot, multi-segment tendons and designs without CAD. The
+[examples index](examples/README.md) says what each example file shows.
+
 Command line (source checkout shown; the installed commands are `softrobot-simulate`,
 `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook`, or `SoftRobotSim.exe simulate ...`):
 
@@ -105,6 +109,8 @@ python simulate.py examples/files/tdcr_tpu95.gcode.3mf                        # 
 python simulate.py designs/tdcr3d_two_segment.toml --direction 30 --workspace   # 3-D robot + workspace map
 python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15
 ```
+
+Each `simulate.py` run writes `report.md` and `results.json` (key numbers for scripts) to `results/<name>/`.
 
 Simulate every file you slice: add `softrobot-slicer-hook --launch` (or the source / exe command in
 [docs/USER_GUIDE.md](docs/USER_GUIDE.md#slicer-integration)) as a post-processing script in OrcaSlicer,
@@ -133,7 +139,10 @@ measured failures (none are published for printed TDCRs), so calibrate them with
 
 | Document | For |
 |---|---|
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | using the app and CLI, reading results, settings, workflows, troubleshooting |
+| [docs/TUTORIALS.md](docs/TUTORIALS.md) | **start here**: step-by-step walk-throughs with the included examples |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | using the app and CLI, reading results, settings, preparing your CAD, workflows, troubleshooting |
+| [docs/DESIGN_FILES.md](docs/DESIGN_FILES.md) | every key of design and settings files (for editing by hand, scripts or AI assistants) |
+| [examples/README.md](examples/README.md) | what each example file shows and the command to run it |
 | [docs/TEST_PROCEDURE.md](docs/TEST_PROCEDURE.md) | what to print and measure to calibrate the simulator for your printer |
 | [docs/VALIDATION.md](docs/VALIDATION.md) | every verification claim, with numbers, sources and reproduce commands |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | how it works inside, the API, and how to extend it |
@@ -141,11 +150,15 @@ measured failures (none are published for printed TDCRs), so calibrate them with
 
 ## Limits of the model
 
-- Sliced files and pneumatic actuators are simulated in their bending plane; the 3-D solver is used for
-  parametric multi-segment TDCR designs (`type = "tdcr3d"`).
+- Pneumatic actuators, and TDCRs without `[[tendon]]` tables, are simulated in their bending plane.
+  Robots with `[[tendon]]` tables or `[[segments]]` (designs, sliced files and meshes) use the 3-D solver.
+- Quasi-static: no inertia, vibration or time response. Tendon friction is modelled for pulling, not for
+  releasing (no hysteresis).
+- No contact forces between distant parts of the robot or with other objects: self-contact is detected
+  and reported as a limit, but not resolved.
 - Beam-section theory: local 3-D effects are handled with Kt and Neuber's rule, not resolved FE
   stresses. For a critical detail, a final FE check (FEBio, Abaqus) is still worthwhile.
-- Quasi-static with time effects as corrections: creep (log-time law) and fatigue life are estimated,
+- Time effects are corrections: creep (log-time law) and fatigue life are estimated,
   but recovery, hysteresis and Mullins softening are not modelled. The fatigue and creep coefficients
   are placeholders until calibrated with your prints.
 - Torsional stiffness of non-circular sections is an approximation (exact for round sections).
@@ -167,10 +180,11 @@ softrobot_sim/        readers (geometry/), voxel and part model, sections, plana
 packaging/            PyInstaller spec and Windows build script; pyproject.toml builds the pip package
 .github/workflows/    tests, wheel and .exe builds, releases
 data/materials.toml   material and interface library (materials_user.toml = your calibrations, git-ignored)
-designs/              parametric example designs
+designs/              parametric example designs (planar, 3-D with [[segments]] or individual [[tendon]] tables)
+examples/files/       sample sliced 3MF (TPU 95A), STLs (incl. a tapered two-segment robot), 2-part 3MF
+                      (TPU 85A + PLA), CoLI sliced for the H2D; examples/README.md says what each shows
 examples/packs/       example material pack (cast silicones)
-tests/                material packs and robot-type registry tests
-examples/files/       sample sliced 3MF (TPU 95A), STL, 2-part 3MF (TPU 85A + PLA), CoLI sliced for the H2D
+tests/                tendons, tendon editor, solver regressions, material packs and robot-type registry
 test_data/            CSV templates and synthetic example data
 validation/           verification and validation scripts and their results
 docs/                 documentation

@@ -1353,6 +1353,9 @@ function doAction(a) {
     case "design": showDesign(); break;
     case "keys": openModal("Keyboard & mouse", KEYS_HTML); break;
     case "docs": window.open("/docs/USER_GUIDE.md", "_blank"); break;
+    case "tutorials": window.open("/docs/TUTORIALS.md", "_blank"); break;
+    case "docs-files": window.open("/docs/DESIGN_FILES.md", "_blank"); break;
+    case "docs-examples": window.open("/examples/README.md", "_blank"); break;
     case "shortcut": (async () => {
       try {
         const r = await api("/api/shortcut", {});

@@ -403,8 +403,15 @@ class TDCR3DModel(Multi3D):
                              + f", max {sg['max_force']:g} N")
         f2 = self.rod.elements[0].section._fibers2d
         lines.append(f"  section: EI {f2.EIy:.0f} / {f2.EIz:.0f} N mm^2, GJ {f2.GJ:.0f} N mm^2; "
-                     f"friction mu={self.mu:g}, pretension {self.pretension:g} N")
+                     f"friction mu={_span(t.mu for t in self.tendons)}, "
+                     f"pretension {_span(t.pretension for t in self.tendons)} N")
         return "\n".join(lines)
+
+
+def _span(values):
+    """'0.1', or '0.1-0.15' when the tendons differ."""
+    v = sorted(set(round(float(x), 9) for x in values)) or [0.0]
+    return f"{v[0]:g}" if len(v) == 1 else f"{v[0]:g}-{v[-1]:g}"
 
 
 def mode_label(m):

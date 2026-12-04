@@ -1,0 +1,91 @@
+# Two-segment TDCR with every tendon placed individually ([[tendon]] tables).
+# This is what the app's tendon editor (Simulation > Tendons...) writes; open this file there to see
+# the same tendons on the cross-section, or edit the tables below in any text editor.
+#
+#   Segment 1 (base, 0-70 mm): 3 tendons at 0 / 120 / 240 deg, tied off at 70 mm.
+#   Segment 2 (tip, 70-120 mm): 3 tendons at 60 / 180 / 300 deg, run through segment 1 and are tied
+#   off at the tip. Tendons tied off at the same place form a segment.
+#
+# Try:  python simulate.py designs/tdcr3d_custom_tendons.toml --direction 0 --segment 1
+#       python simulate.py designs/tdcr3d_custom_tendons.toml --direction 90 --segment 2
+#       python simulate.py designs/tdcr3d_custom_tendons.toml --workspace --payload 10
+name = "Two-segment TDCR, individual tendons"
+type = "tdcr"                  # [[tendon]] tables make it a 3-D robot
+
+[geometry]
+length = 120.0                 # mm (with [[tendon]] tables the length comes from here)
+layout = "disks"               # uniform | notched | disks (notches open in one plane only)
+base_angle_deg = 90.0          # robot pointing up
+
+[backbone]
+shape = "tube"                 # rect | circle | tube | rect_tube
+diameter = 6.0
+inner_diameter = 2.0
+material = "TPU_95A"
+
+[disks]                        # PLA spacer disks that carry the tendons
+pitch = 10.0
+thickness = 2.0
+diameter = 20.0
+material = "PLA"
+join = "stacked"
+fillet_radius = 0.4
+
+[tendons]                      # defaults for every tendon (a [[tendon]] can override them)
+hole_diameter = 1.2
+friction_mu = 0.1
+pretension = 0.3               # N on every tendon (antagonistic co-contraction, stiffer robot)
+tip_anchor_thickness = 2.0     # mm of material the knot bears on
+knot_diameter = 2.0
+
+[print]
+orientation = "vertical"
+layer_height = 0.2
+
+[loads]
+max_tendon_force = 12.0        # N, default max force of a tendon
+steps = 20
+payload_g = 10.0               # used by the workspace payload map
+
+[workspace]
+samples = 120
+
+# ---------------------------------------------------------------- segment 1: tied off at 70 mm
+[[tendon]]
+name = "S1 0deg"
+angle_deg = 0.0                # around the axis: 0 = +y, 90 = +z of the base section
+radius = 8.0                   # mm from the centre line
+anchor = 70.0                  # mm from the clamped base
+
+[[tendon]]
+name = "S1 120deg"
+angle_deg = 120.0
+radius = 8.0
+anchor = 70.0
+
+[[tendon]]
+name = "S1 240deg"
+angle_deg = 240.0
+radius = 8.0
+anchor = 70.0
+
+# ---------------------------------------------------------------- segment 2: tied off at the tip
+[[tendon]]
+name = "S2 60deg"
+angle_deg = 60.0
+radius = 8.0
+anchor = "tip"                 # or leave anchor out
+max_force = 8.0                # N, overrides [loads] max_tendon_force for this tendon
+
+[[tendon]]
+name = "S2 180deg"
+angle_deg = 180.0
+radius = 8.0
+max_force = 8.0
+friction_mu = 0.15             # optional per tendon: friction_mu, pretension, knot_diameter, anchor_thickness
+
+[[tendon]]
+name = "S2 300deg"
+angle_deg = 300.0
+radius = 8.0
+max_force = 8.0

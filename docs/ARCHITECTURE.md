@@ -116,10 +116,16 @@ A planar, extensible Kirchhoff (Cosserat) rod:
   (Rivlin–Thomas, T = 2kWc), interlayer shear, debond and tendon cutting. Geometric Kt uses Neuber's
   rule on the nonlinear curve. **Utilisation = demand / capacity**, and ≥ 1 means failure.
 - `contact_state` reports gap closure (integrated per gap).
+- `self_contact` reports the robot touching itself: two sections far apart along the robot (arc
+  distance > π(ρᵢ+ρⱼ)) whose centres are closer than ρᵢ+ρⱼ, ρ = outer radius of the section. It is
+  a limit only; no contact forces are applied.
 - `pneumatic.PneumaticAnalysis` adds chamber-wall checks: membrane ballooning, wall rupture, wall and
   corner layer separation, strain-limiting-layer debond and PneuNet wall contact.
-- `find_limits` returns the first failure, the gap-closure load and the actuator limit. The governing
-  one sets the **maximum usable angle**.
+- `find_limits` returns the first failure, the gap-closure load, the self-contact load and the
+  actuator limit. The governing one sets the **maximum usable angle**.
+- Tip stiffness is a finite difference with a probe force scaled to the robot (`rod.probe_force`: about
+  0.2 % of the length in deflection on the straight robot), so it stays linear on very soft designs.
+- `cli_simulate` writes `report.md` (`report.py`) and `results.json` (key numbers for scripts).
 
 ### 7. Spatial rod and multi-segment robots (`rod3d.py`, `tdcr3d.py`)
 - **State:** position r, frame R = [d1 d2 d3] (section y along d1, z along d2) and internal force

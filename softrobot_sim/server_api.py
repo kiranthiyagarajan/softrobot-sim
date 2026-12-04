@@ -173,8 +173,10 @@ def section_boxes(sec, max_boxes=48):
                         mat = int(np.bincount(ms[a:e + 1].clip(0)).argmax()) if kind == "solid" else -1
                         runs.append([zs[a] - 0.5 * dz, zs[e] + 0.5 * dz, mat])
                 ylo = y0 + k * h
+                # compare with the box's first band (o[5], o[6]), not its growing extent: comparing
+                # with the extent lets it creep by tol per band and squares off round edges
                 same = len(runs) == len(open_runs) and all(
-                    abs(r[0] - o[2]) < tol and abs(r[1] - o[3]) < tol and r[2] == o[4]
+                    abs(r[0] - o[5]) < tol and abs(r[1] - o[6]) < tol and r[2] == o[4]
                     for r, o in zip(runs, open_runs))
                 if same and runs:
                     for r, o in zip(runs, open_runs):
@@ -182,7 +184,7 @@ def section_boxes(sec, max_boxes=48):
                         o[2] = min(o[2], r[0]); o[3] = max(o[3], r[1])
                 else:
                     boxes += open_runs
-                    open_runs = [[ylo, ylo + h, r[0], r[1], r[2]] for r in runs]
+                    open_runs = [[ylo, ylo + h, r[0], r[1], r[2], r[0], r[1]] for r in runs]
             boxes += open_runs
             if len(boxes) <= max_boxes:
                 break

@@ -67,7 +67,10 @@
         <button data-act="validation">Validation &amp; accuracy…</button>
         <button data-act="keys">Keyboard &amp; mouse <kbd>?</kbd></button>
         <hr>
-        <button data-act="docs">User guide (docs/USER_GUIDE.md)</button>
+        <button data-act="tutorials">Tutorials (start here)</button>
+        <button data-act="docs">User guide</button>
+        <button data-act="docs-files">Design &amp; settings file reference</button>
+        <button data-act="docs-examples">Examples: what each shows</button>
         <button data-act="shortcut">Add to desktop &amp; Start menu</button>
         <button data-act="about">About</button>
       </div>
@@ -144,16 +147,19 @@
             <li><b>Open a part</b>, ideally a sliced <span class="mono">.gcode.3mf</span> from Bambu Studio / OrcaSlicer: drop it on the left panel, or pick one under Resource Browser.</li>
             <li><b>Watch it bend</b>: the load sweep runs on its own. Press ▶ or drag the timeline. Red means close to failure.</li>
             <li><b>Click the robot</b> to look at that cross-section's stresses and failure modes.</li>
+            <li><b>Change it</b> in the <i>Settings</i> tab (right), place tendons with <i>Simulation → Tendons…</i>, or start without CAD from <i>File → New design</i>.</li>
             <li><b>Calibrate</b> using measurements from your test prints (bottom tab <i>Test-print data</i>).</li>
           </ol>
           <div class="quick">
             <span class="muted">Try an example:</span>
             <button class="btn small" data-quick="designs/tdcr_notched_tpu95.toml" title="Parametric notched TPU 95A TDCR, about 5 s">Notched TDCR</button>
             <button class="btn small" data-quick="designs/pneunet_tpu85_pla.toml" title="TPU 85A PneuNet with a PLA strain layer, about 5 s">PneuNet actuator</button>
+            <button class="btn small" data-quick="designs/tdcr3d_custom_tendons.toml" title="3-D robot, two segments, every tendon placed individually (open Simulation > Tendons... to see them), about 5 s">3-D, two segments</button>
+            <button class="btn small" data-quick="examples/files/tdcr_tapered_2seg.stl" title="Tapered mesh with six tendons following its holes, about 10 s">Tapered mesh</button>
             <button class="btn small" data-quick="examples/files/tdcr_tpu95.gcode.3mf" title="Sliced Bambu Studio file, about 30 s">Sliced TDCR</button>
             <button class="btn small" data-quick="examples/files/coli_tdcr_h2d.gcode.3mf" title="Published robot (CoLI, PLA + TPU 95A), voxelises in about 3-4 min">CoLI (published)</button>
           </div>
-          <div class="links"><a href="#" data-act-link="validation">How accurate is it?</a> · <a href="#" data-act-link="keys">Controls</a> · <a href="/docs/USER_GUIDE.md" target="_blank">User guide</a></div>
+          <div class="links"><a href="#" data-act-link="validation">How accurate is it?</a> · <a href="#" data-act-link="keys">Controls</a> · <a href="/docs/TUTORIALS.md" target="_blank">Tutorials</a> · <a href="/docs/USER_GUIDE.md" target="_blank">User guide</a></div>
         </div>
       </div>
       <div class="busy-veil" id="busy"><div class="busy-card"><div class="spinner"></div><div id="busyLbl">Working…</div><div class="muted" id="busyTime"></div></div></div>

@@ -1,0 +1,57 @@
+# Simulation settings for tdcr_tapered_2seg.stl (made by examples/make_tapered_tdcr.py).
+# A tapered TPU 85A robot (radius 5.5 -> 3 mm over 120 mm) with two segments of three tendons.
+# Units: mm, N. Open the STL in the app, or: python simulate.py examples/files/tdcr_tapered_2seg.stl
+#
+# The tendons below follow the six holes of the mesh. In the app, Simulation > Tendons... shows
+# the same tendons on the cross-section (and lets you move or change them).
+
+[part]
+type = "tdcr"
+axis = "z"                 # robot axis in the file: Z
+base = "min"               # clamped at Z = 0
+clamp_length = 5.0         # mm held in the clamp (not simulated): the robot is 115 mm long
+slice_thickness = 0.5      # mm per cross-section
+voxel = 0.05               # mm pixel size (the holes are 1 mm wide)
+
+[materials]
+1 = "TPU_85A"
+
+[tendons]                  # defaults for every tendon
+max_force = 30.0           # N
+friction_mu = 0.1
+tip_anchor_thickness = 2.0
+knot_diameter = 2.0
+
+[loads]
+steps = 20
+
+# Holes are numbered by angle around the axis (0 deg = +X, 90 deg = +Y), as in the tendon editor.
+# Holes 1 / 3 / 5 end 60 mm from the clamp: a tendon is tied off where its hole ends (segment 1).
+# Holes 2 / 4 / 6 run to the tip (segment 2). Each tendon follows its hole as the robot tapers.
+
+[[tendon]]
+name = "S1 0deg"
+hole = 1
+
+[[tendon]]
+name = "S1 120deg"
+hole = 3
+
+[[tendon]]
+name = "S1 240deg"
+hole = 5
+
+[[tendon]]
+name = "S2 60deg"
+hole = 2
+max_force = 15.0           # the thin tip needs less force
+
+[[tendon]]
+name = "S2 180deg"
+hole = 4
+max_force = 15.0
+
+[[tendon]]
+name = "S2 300deg"
+hole = 6
+max_force = 15.0

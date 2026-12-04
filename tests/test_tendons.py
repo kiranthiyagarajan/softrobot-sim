@@ -228,6 +228,38 @@ def test_cli_part_with_tendons():
                    "--out", str(HOME / "res")])
     assert rc in (0, None), out.getvalue()[-2000:]
     assert (HOME / "res" / "report.md").is_file()
+    # results.json: the machine-readable summary scripts and AI read (docs/DESIGN_FILES.md)
+    import json
+    r = json.loads((HOME / "res" / "results.json").read_text(encoding="utf-8"))
+    assert r["three_d"] and r["segment"] == 2 and r["direction_deg"] == 180, r
+    assert r["governing"] and r["max_usable_angle_deg"] > 0 and r["limits"]
+    assert len(r["sweep"]) >= 2 and {"load", "angle_deg", "max_util", "self_contact"} <= set(r["sweep"][0])
+    assert "Key numbers" in out.getvalue()
+
+
+def test_markdown_help_pages():
+    """The in-app help renders the docs' Markdown; heading ids must match GitHub's so links work."""
+    from softrobot_sim import mdview
+    html = mdview.render("# Hi\n\n## 2. Make a *robot*\n\n| a | b |\n|---|---|\n| `x|y` | [l](#hi) |\n\n"
+                         "```\n<raw>\n```\n- one\n  - two\n", title="T")
+    assert 'id="2-make-a-robot"' in html and "<table>" in html and "x|y" in html
+    assert "&lt;raw&gt;" in html and html.count("<ul>") == 2 and 'href="#hi"' in html
+    # every relative link and #anchor in the docs points at something that exists
+    import re
+    for doc in ["docs/TUTORIALS.md", "docs/USER_GUIDE.md", "docs/DESIGN_FILES.md", "examples/README.md", "README.md"]:
+        f = ROOT / doc
+        text = f.read_text(encoding="utf-8")
+        ids = set(re.findall(r'\bid="([^"]+)"', mdview.render(text)))
+        for target in re.findall(r"\]\(([^)\s]+)\)", text):
+            if target.startswith(("http", "mailto:")):
+                continue
+            path, _, anchor = target.partition("#")
+            dest = (f.parent / path).resolve() if path else f
+            assert dest.exists(), (doc, target)
+            if anchor and dest.suffix == ".md":
+                dids = ids if dest == f else set(re.findall(r'\bid="([^"]+)"',
+                                                            mdview.render(dest.read_text(encoding="utf-8"))))
+                assert anchor in dids, (doc, target)
 
 
 def test_tip_stiffness_very_soft_robot():

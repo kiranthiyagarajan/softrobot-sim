@@ -106,6 +106,18 @@ def main(argv=None):
     lim = sw.limits
     g = lim["governing"]
     lines = []
+    is3d = bool(getattr(model, "is3d", False))
+    R = {"input": str(a.input), "name": cfg.get("name", name), "kind": kind, "type": getattr(model, "type", "tdcr"),
+         "three_d": is3d, "load_name": sw.load_name, "load_unit": sw.load_unit,
+         "direction_deg": a.direction if is3d else None, "segment": a.segment if is3d else None,
+         "governing": g, "max_usable_angle_deg": lim[g]["angle"] if g else None,
+         "load_at_limit": lim[g]["load"] if g else None,
+         "limits": {k: {kk: v.get(kk) for kk in ("load", "angle", "label", "where", "kind")}
+                    for k, v in lim.items() if k != "governing"},
+         "sweep": [{"load": st.load, "angle_deg": st.angle, "tip_mm": st.tip, "max_util": st.assess.governing()[1],
+                    "governing_mode": st.assess.governing()[0], "gap_closed": bool(st.contact),
+                    "self_contact": bool(getattr(st, "self_contact", ""))} for st in sw.steps],
+         "warnings": list(getattr(sw, "warnings", []) or [])}
     if g:
         G = lim[g]
         lines.append(f"Governing limit: {G['label']} at {G['load']:.3g} {sw.load_unit} "
@@ -114,18 +126,21 @@ def main(argv=None):
         k0 = stiff(0.0)
         kg = stiff(lim[g]["load"]) if g else float("nan")
         lines.append(f"Lateral tip stiffness: {k0:.3f} N/mm unloaded, {kg:.3f} N/mm at the limit load")
+        R["tip_stiffness_N_per_mm"] = {"unloaded": k0, "at_limit": kg}
     except Exception as e:  # noqa
         lines.append(f"(tip stiffness not computed: {e})")
     if study is not None and model.type == "pneumatic" and g:
         try:
             bf = study.blocked_force(lim[g]["load"])
             lines.append(f"Blocked tip force at {lim[g]['load']:.3g} kPa: {bf:.2f} N")
+            R["blocked_force_N"] = bf
         except Exception:
             pass
     if a.target_angle:
         v = interp_load_for_angle(sw, a.target_angle)
         lines.append(f"Load for {a.target_angle:g} deg: " + (f"{v:.3g} {sw.load_unit}" if v is not None
                                                             else "not reached within the sweep"))
+        R["target_angle_deg"], R["load_for_target_angle"] = a.target_angle, v
     from softrobot_sim.fatigue import life_curve, load_for_life, fmt_cycles
     curve = life_curve(sw.steps)
     ref_load = (interp_load_for_angle(sw, a.target_angle) if a.target_angle else None) or \
@@ -135,6 +150,8 @@ def main(argv=None):
     lines.append(f"Fatigue life of 0 -> {ref_load:.3g} {sw.load_unit} cycles: {fmt_cycles(N_ref)}; "
                  f"load for 1 million cycles: {load_for_life(curve, 1e6):.3g} {sw.load_unit} "
                  f"(placeholder coefficients until calibrated)")
+    R["fatigue"] = {"reference_load": ref_load, "cycles_at_reference_load": N_ref,
+                    "load_for_1e6_cycles": load_for_life(curve, 1e6)}
     if a.creep:
         from softrobot_sim.creep import creep_response, HOLD_LABELS
         if getattr(model, "is3d", False):
@@ -146,6 +163,8 @@ def main(argv=None):
         cr = creep_response(model.rod, solve)
         lines.append(f"Creep under a held {ref_load:.3g} {sw.load_unit}: " + ", ".join(
             f"{lb} {r['angle']:.1f} deg" for lb, r in zip(HOLD_LABELS, cr) if r["ok"]))
+        R["creep"] = {"held_load": ref_load,
+                      "angle_deg": {lb: r["angle"] for lb, r in zip(HOLD_LABELS, cr) if r["ok"]}}
     print("\n" + "\n".join(lines))
     extra = ["## Key numbers", ""] + [f"- {l}" for l in lines] + [""] + extra
     if getattr(model, "is3d", False) and a.workspace:
@@ -166,9 +185,14 @@ def main(argv=None):
             wl.append(f"Payload {pl:g} g: tip stiffness {sm['stiffness_min']:.3g} - {sm['stiffness_max']:.3g} N/mm "
                       f"(median {sm['stiffness_median']:.3g}); {sm.get('safe_with_payload', 0)} poses stay safe with it")
         print("\n".join(wl))
+        R["workspace"] = sm
         extra += ["## Workspace", ""] + [f"- {l}" for l in wl] + ["", "![workspace](workspace.png)", ""]
     rep = write_report(sw, model, out, title, extra_lines=extra)
-    print(f"\nReport: {rep}")
+    import json
+    from softrobot_sim.server_api import clean
+    R["report"] = str(rep)
+    (out / "results.json").write_text(json.dumps(clean(R), indent=1), encoding="utf-8")
+    print(f"\nReport: {rep}\nKey numbers (for scripts): {out / 'results.json'}")
     return 0
 
 

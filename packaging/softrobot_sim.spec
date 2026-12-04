@@ -30,12 +30,14 @@ datas = [
     (str(root / "designs"), "designs"),
     (str(root / "LICENSE"), "."),
     (str(root / "examples" / "packs"), "examples/packs"),
+    (str(root / "examples" / "README.md"), "examples"),
+    (str(root / "examples" / "make_tapered_tdcr.py"), "examples"),
 ] + examples
 
 hidden = ["softrobot_sim.webapp", "softrobot_sim.cli_simulate", "softrobot_sim.cli_calibrate",
           "softrobot_sim.cli_design", "softrobot_sim.slicer_hook", "softrobot_sim.desktop",
           "softrobot_sim.cli_packs", "softrobot_sim.packs", "softrobot_sim.registry",
-          "softrobot_sim.tendons", "softrobot_sim.part3d", "softrobot_sim.tdcr3d",
+          "softrobot_sim.tendons", "softrobot_sim.part3d", "softrobot_sim.tdcr3d", "softrobot_sim.mdview",
           "matplotlib.backends.backend_agg", "webview"]
 excludes = ["tkinter", "IPython", "pytest", "PyQt5", "PyQt6", "PySide2"]
 if WIN:

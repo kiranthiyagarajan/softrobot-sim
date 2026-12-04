@@ -6,23 +6,29 @@ tearing, rupture or TPU↔PLA/PETG debonding. It also estimates fatigue life and
 multi-segment robots bending in 3-D, and can search for the geometry or print settings that meet a
 target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 
+**New here?** Follow the [tutorials](TUTORIALS.md) first (your first simulation in 5 minutes, then
+your own robot, multi-segment tendons and designs without CAD). This guide explains every part in
+detail; the [design file reference](DESIGN_FILES.md) lists every setting, and the
+[examples index](../examples/README.md) says what each example file shows.
+
 - [1. Install and start](#1-install-and-start)
 - [2. Choosing an input file](#2-choosing-an-input-file)
+  - [Preparing your robot for the simulator](#preparing-your-robot-for-the-simulator)
 - [3. The window](#3-the-window)
 - [4. Reading the results](#4-reading-the-results)
 - [5. Settings for your part](#5-settings-for-your-part)
 - [6. Calibrating with test prints](#6-calibrating-with-test-prints)
   - [Material packs and manufacturing processes](#material-packs-and-manufacturing-processes)
-- [7. Print-settings study](#7-print-settings-study-no-re-slicing)
-  - [Tendons: where they run and where they are tied off](#tendons-where-they-run-and-where-they-are-tied-off)
-  - [Designs without CAD](#designs-without-cad)
-- [8. 3-D and multi-segment robots](#8-3-d-and-multi-segment-robots)
-- [9. Fatigue life and creep](#9-fatigue-life-and-creep)
-- [10. Inverse design](#10-inverse-design)
-- [11. Slicer integration](#slicer-integration)
-- [12. Command line](#12-command-line)
-- [13. Typical workflows](#13-typical-workflows)
-- [14. Troubleshooting](#14-troubleshooting)
+- [7. Print-settings study (no re-slicing)](#7-print-settings-study-no-re-slicing)
+- [8. Tendons: where they run and where they are tied off](#8-tendons-where-they-run-and-where-they-are-tied-off)
+- [9. Designs without CAD](#9-designs-without-cad)
+- [10. 3-D and multi-segment robots](#10-3-d-and-multi-segment-robots)
+- [11. Fatigue life and creep](#11-fatigue-life-and-creep)
+- [12. Inverse design](#12-inverse-design)
+- [13. Slicer integration](#slicer-integration)
+- [14. Command line](#14-command-line)
+- [15. Typical workflows](#15-typical-workflows)
+- [16. Troubleshooting](#16-troubleshooting)
 
 ---
 
@@ -128,6 +134,27 @@ tab (see 5).
 Voxelising a large sliced file takes from about 30 s up to a few minutes (the 25 MB CoLI example takes
 about 4 minutes). The result is cached for the session.
 
+### Preparing your robot for the simulator
+
+The simulator reads the robot's cross-sections slice by slice along its axis, finds holes, gaps and
+materials, and builds a rod model from them. A few habits make that reliable:
+
+| Feature | Do | Why |
+|---|---|---|
+| **Shape** | Model the robot **straight**, along one axis, clamped at one end. | The longest dimension is taken as the axis (or set `axis` and `base`). |
+| **Clamp** | Keep a solid block at the base and set `clamp_length` to the length your clamp holds. | The clamped part is not simulated. |
+| **Tendon holes** | Closed holes, **smaller than 15 mm²** (e.g. Ø1–2 mm), **≥ 0.4 mm off the centre line**, starting in the first quarter of the length. A hole may end part-way: the tendon is then tied off there. | Larger holes count as a bore (`lumen_max_area`); holes at the centre cannot bend the robot. |
+| **Walls around holes** | At least 2 extrusion widths (≈ 0.8 mm) between a hole and the surface. | Thinner walls get a warning: they tear or leak. |
+| **Notches, disk gaps** | Open to one side (a recess, not an internal void), with a root radius rather than a sharp corner. | The simulator needs to see the gap close; the root radius sets Kt. |
+| **Two materials** | Separate bodies, one extruder each (TPU backbone, PLA disks), and set `[materials]` per extruder. | Each material gets its own model; bond failure is checked at the boundary. |
+| **Tapers, spirals, varying sections** | Fine as they are: every slice gets its own section, and tendons follow their holes. | See `examples/files/tdcr_tapered_2seg.stl`. |
+| **Pneumatic** | Closed chambers joined by a channel; a strain-limiting layer as its own body. | Chambers must be off-centre to bend (or set `bend_direction`). |
+| **Several objects on a plate** | Keep one robot per plate, or name it with `object`. | Only one robot is simulated. |
+
+Export the **sliced** file if you can (walls, infill and bead widths change stiffness and strength).
+An STL is fine for a first look; it is treated as 100 % solid. Scripts can generate the geometry
+directly: `examples/make_tapered_tdcr.py` writes a printable STL with only numpy and scipy.
+
 ## 3. The window
 
 ![SoftRobot Sim](img/ui_tdcr.jpg)
@@ -218,6 +245,7 @@ tip_force = [0.0, 0.0]     # N, extra payload at the tip
 ```
 
 Edit these in the UI's **Settings** tab, or in any text editor followed by **File → Reload** (`F5`).
+Every key, with its default, is listed in the [design file reference](DESIGN_FILES.md).
 
 ## 6. Calibrating with test prints
 
@@ -312,7 +340,7 @@ to print it.
 Checked against real Bambu Studio slices, bend angles agree within 1–5 %. Use the study to **rank**
 variants, then confirm the chosen one with a real slice and ideally a bend test.
 
-### Tendons: where they run and where they are tied off
+## 8. Tendons: where they run and where they are tied off
 
 Everything here can be done in the app or written in the TOML file. Both write and read the same
 `[[tendon]]` tables, so you, a script or an AI assistant can use whichever is easier.
@@ -332,11 +360,15 @@ Everything here can be done in the app or written in the TOML file. Both write a
 4. **Add a segment (equally spaced)…** places 2–12 tendons around the axis in one go (on a sliced part
    each goes into the nearest free hole). **A tendon in every hole** adds one per detected hole.
 5. **Save & re-simulate**. With tendons defined, the robot is simulated in 3-D: the toolbar gets
-   *Direction*, *Segment* and *Payload*, and the workspace map works (section 8).
+   *Direction*, *Segment* and *Payload*, and the workspace map works (section 10).
 
 On a sliced part, **Back to automatic tendon** removes the list again (planar model, the hole farthest
 from the centre is pulled). Positions on a sliced part are measured from the robot's centre line in
 the part's slice plane, so they match the X/Y of your CAD for a robot printed upright.
+
+A step-by-step walk-through is [tutorial 3](TUTORIALS.md#3-a-multi-segment-robot-with-the-tendon-editor);
+`examples/files/tdcr_tapered_2seg.stl` (six tendons in holes, two segments) and
+`designs/tdcr3d_custom_tendons.toml` are ready-made examples.
 
 **In the file** (`<part>.toml` next to a sliced file, or the design file):
 
@@ -357,18 +389,20 @@ friction_mu = 0.15         # optional per tendon: friction_mu, pretension, knot_
 Defaults for every tendon come from `[tendons]` (`max_force` for parts, `[loads] max_tendon_force` for
 designs, `friction_mu`, `pretension`, `knot_diameter`, `tip_anchor_thickness`). Each tendon's anchor
 gets its own pull-through check. The file is checked when it is loaded: an unknown key, a hole number
-that does not exist or an anchor beyond the tip is reported with the tendon's name.
+that does not exist or an anchor beyond the tip is reported with the tendon's name. All keys are in
+the [design file reference](DESIGN_FILES.md#tendon-individual-tendons-3-d).
 
-### Designs without CAD
+## 9. Designs without CAD
 
 **File → New design (no CAD)…** starts a design file from one of the examples (notched or disk TDCR,
 two-segment 3-D TDCR, PneuNet) in your uploads folder. The **Settings** tab then shows every design
 value as a form: geometry and layout, backbone shape, notches or disks, materials, print settings and
 loads. Only the fields that apply are shown; for example, choosing *disks* shows the disk fields with
 sensible starting values. *Apply & re-simulate* writes only what you changed into the file, keeping
-its comments. The raw TOML stays available underneath.
+its comments. The raw TOML stays available underneath. Every key is explained in the
+[design file reference](DESIGN_FILES.md).
 
-## 8. 3-D and multi-segment robots
+## 10. 3-D and multi-segment robots
 
 Parametric designs with `type = "tdcr3d"` (or a `tdcr` design with `[[segments]]` or `[[tendon]]`
 tables), and sliced files or meshes with `[[tendon]]` tables, use the spatial rod solver: bending in
@@ -416,7 +450,7 @@ parts turn the layer normal with it. The torsional shear stress is added to the 
 The torsional stiffness is GJ = G·min(I_p, A⁴/(4π² I_p)), exact for round sections and an estimate for
 others.
 
-## 9. Fatigue life and creep
+## 11. Fatigue life and creep
 
 **Fatigue.** Every sweep also reports how many cycles of 0 → load → 0 the robot survives (status bar
 *Fatigue life*, Inspector *Limits & key numbers*, the selected section, and the CLI line
@@ -438,7 +472,7 @@ PLA/PETG. That gives about +14 % deflection after 1 h and +22 % after a day. Cal
 test, or `calibrate.py creep`. Recovery after unloading, hysteresis and Mullins softening are not
 modelled.
 
-## 10. Inverse design
+## 12. Inverse design
 
 **Simulation → Inverse design…** (or `design_opt.py`) works backwards from what the robot must do:
 
@@ -464,7 +498,7 @@ Candidates that meet all targets rank first. If none do, it shows the closest on
 short on. Always confirm the result with a real slice and a test print.
 
 <a id="slicer-integration"></a>
-## 11. Slicer integration
+## 13. Slicer integration
 
 Simulate every file you slice, with no manual upload. Add the hook as a **post-processing script**:
 
@@ -497,7 +531,7 @@ Alternative without a hook: `python app.py --watch "C:\Users\me\Documents\sliced
 sliced or mesh file saved into that folder (when the file has stopped growing). Use
 `--open file.gcode.3mf` to load one file at start.
 
-## 12. Command line
+## 14. Command line
 
 ```powershell
 python simulate.py examples/files/tdcr_tpu95.gcode.3mf          # sweep + report in results/tdcr_tpu95/
@@ -515,11 +549,16 @@ python simulate.py designs/tdcr3d_two_segment.toml --workspace --payload 20 --sa
 python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15 --min-cycles 1e5
 python design_opt.py examples/files/tdcr_tpu95.gcode.3mf --target-angle 60 --infill 10,20,40 --walls 1,2,3
 python app.py --watch "C:/Users/me/Documents/sliced"                                  # auto-simulate exports
+python simulate.py designs/tdcr3d_custom_tendons.toml --segment 2 --direction 90     # individual [[tendon]] tables
+python simulate.py examples/files/tdcr_tapered_2seg.stl --segment 1                   # tendons following mesh holes
 ```
 
-Run any script with `--help` for all options.
+Run any script with `--help` for all options. Each `simulate.py` run writes `report.md` and
+**`results.json`** (the key numbers for scripts: limits, every load step, stiffness, fatigue) to
+`results/<name>/` or `--out`. [Tutorial 4](TUTORIALS.md#4-the-same-without-the-app-text-files-and-the-command-line)
+shows the text-file and command-line workflow.
 
-## 13. Typical workflows
+## 15. Typical workflows
 
 **Designing a new TDCR**
 1. Start from a parametric design (`designs/tdcr_notched_tpu95.toml`), change the dimensions and see
@@ -545,7 +584,7 @@ Run any script with `--help` for all options.
 **TPU grade or TPU + PLA?** Duplicate the part's settings with different `[materials]`, or use
 `TPU_xxA` grades, and compare the max usable angle and the load needed.
 
-## 14. Troubleshooting
+## 16. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -558,4 +597,8 @@ Run any script with `--help` for all options.
 | The shortcut does nothing | It runs `pythonw.exe -m softrobot_sim app` in the checkout folder. If you moved the folder or changed Python, recreate it (*Help → Add to desktop & Start menu*). |
 | The slicer hook does nothing | Check `slicer_hook.log` in the workspace (`softrobot-sim paths`). Is the app running, or was `--launch` given? Does the command use the right python.exe? |
 | 3-D robot only bends one way | Each segment needs ≥ 3 tendons for every direction (2 = planar pair). Notched layouts open in one plane only; use `uniform` or `disks`. |
+| Self-contact is the governing limit | The robot curls onto itself (or its disks touch) at that load. Results beyond it are not physical: lower *Max load*, shorten the robot or limit the bend. |
+| A `[[tendon]]` error when loading | The message names the tendon and the problem (unknown key, hole number out of range, anchor beyond the tip). Holes are numbered as in the tendon editor; fix the table or open Simulation → Tendons…. |
+| The tendon editor shows no holes | Holes must be closed in the slice, < `lumen_max_area` (15 mm²), off the centre line and start in the first quarter of the robot. A smaller `voxel` helps with holes under ~1 mm. You can still place tendons by position. |
+| 3-D sweep is slow | Each step is a full 3-D solve (0.1–0.5 s). Use fewer *Steps*, a larger `slice_thickness` for sliced parts, or simulate one segment at a time. |
 | Inverse design finds nothing feasible | Relax a target (higher max force, lower safety factor), or widen the search by editing the design first. The result table shows what each candidate falls short on. |

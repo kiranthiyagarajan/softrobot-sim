@@ -32,7 +32,7 @@ paths.ensure_workspace()
 UI = paths.UI
 SESSION = Session()
 STATIC_ROOTS = {"results": paths.RESULTS, "test_data": paths.TEST_DATA,
-                "validation": paths.VALIDATION, "docs": paths.DOCS}
+                "validation": paths.VALIDATION, "docs": paths.DOCS, "examples": paths.RES / "examples"}
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
@@ -97,6 +97,20 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _markdown(self, path: Path, url_path, parts):
+        """Documentation and reports as formatted pages (?raw=1 gives the Markdown text)."""
+        from softrobot_sim import mdview
+        doc = parts[0] in ("docs", "examples")
+        cur = ("../examples/README.md" if parts[0] == "examples" else "/".join(parts[1:])) if doc else None
+        data = mdview.render(path.read_text(encoding="utf-8", errors="replace"), nav_current=cur,
+                             raw_link=url_path + "?raw=1").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     # ------------------------------------------------------------ GET
     def do_GET(self):
         global LAST_REQUEST
@@ -144,6 +158,8 @@ class Handler(BaseHTTPRequestHandler):
             base = STATIC_ROOTS[parts[0]].resolve()
             f = (base / "/".join(parts[1:])).resolve()
             if base in f.parents:
+                if f.suffix.lower() == ".md" and f.is_file() and "raw" not in q:
+                    return self._markdown(f, p, parts)
                 return self._file(f)
             return self.send_error(403)
         f = (UI / ("index.html" if p in ("/", "") else p.lstrip("/"))).resolve()
