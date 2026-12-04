@@ -117,6 +117,16 @@ def test_install_use_export_remove():
     _clean()
 
 
+def test_crlf_pack_loads():
+    """A pack with Windows line endings (git checkout on Windows) must install and load."""
+    _clean()
+    raw = EXAMPLE.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    packs.install(raw, "crlf.toml")
+    assert not any(p.get("error") for p in packs.installed()), packs.installed()
+    assert materials.get_material("Dragon_Skin_10").pack
+    _clean()
+
+
 def test_layering_and_based_on():
     _clean()
     packs.install('''[pack]

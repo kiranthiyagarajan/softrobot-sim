@@ -357,7 +357,9 @@ def install(content: bytes | str, filename: str = "pack.toml") -> dict:
         while (d / target).exists():
             target = f"{_slug(name)}_{n}.toml"
             n += 1
-    (d / target).write_text(text, encoding="utf-8")
+    # Store with LF and newline="": in Windows text mode a CRLF file would become \r\r\n,
+    # which TOML rejects, and the pack would silently not load
+    (d / target).write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="")
     rep.update(file=target, replaced=bool(same))
     return rep
 
