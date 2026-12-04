@@ -44,6 +44,9 @@ simulates the part **as printed**.
   utilisation maps, stress concentrations (Kt from the measured profile) and the governing limit.
 - **Calibration from test prints:** bend tests (stiffness and friction), tensile coupons (XY/Z),
   observed failures, bond coupons, creep hold tests and cycles to failure.
+- **Material packs:** share calibrated materials, bonds and manufacturing processes as one checked TOML
+  file (File → Import / Export material pack, or `softrobot-sim packs`). Printed (`fdm`) and moulded
+  (`cast`, isotropic) parts are both supported; an example cast-silicone pack is included.
 - **Print-settings study:** compares infill patterns, infill % and wall loops without re-slicing.
 - **Desktop-style UI** (dark theme): 3-D viewport, cross-section inspector, plots, Markdown reports,
   STL export.
@@ -161,6 +164,8 @@ packaging/            PyInstaller spec and Windows build script; pyproject.toml 
 .github/workflows/    tests, wheel and .exe builds, releases
 data/materials.toml   material and interface library (materials_user.toml = your calibrations, git-ignored)
 designs/              parametric example designs
+examples/packs/       example material pack (cast silicones)
+tests/                material packs and robot-type registry tests
 examples/files/       sample sliced 3MF (TPU 95A), STL, 2-part 3MF (TPU 85A + PLA), CoLI sliced for the H2D
 test_data/            CSV templates and synthetic example data
 validation/           verification and validation scripts and their results

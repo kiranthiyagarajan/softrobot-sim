@@ -182,6 +182,15 @@ textarea { font: 12px/1.45 var(--mono); resize: vertical; width: 100%; user-sele
 .matlist .mrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 3px 10px 3px 14px; font-size: 12px; }
 .matlist .mrow span:last-child { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .matlist .mrow.cal span:first-child { color: var(--accent-2); }
+.matlist .mrow.pk span:first-child::after { content: " ◆"; color: var(--accent); font-size: 9px; }
+.packcard { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; }
+.packcard .ph { display: flex; gap: 8px; align-items: baseline; }
+.packcard .ph b { flex: 1; }
+.packcard .pm { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.packcard.bad { border-color: #a04040; }
+.packlist label { display: block; font-size: 12px; padding: 1px 0; }
+.packlist { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; }
+.packrep li { font-size: 12px; }
 
 /* ------------------------------------------------------------------ center: viewport + bottom dock */
 #center { display: grid; grid-template-rows: 1fr 4px var(--bottom-h, 260px); min-width: 0; min-height: 0; }

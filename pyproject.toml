@@ -81,7 +81,8 @@ packages = [
 "softrobot_sim._res.validation" = ["*.json", "*.py", "coli/*", "gallup/*"]
 "softrobot_sim._res.test_data" = ["examples/*.csv", "templates/*.csv"]
 "softrobot_sim._res.designs" = ["*.toml"]
-"softrobot_sim._res.examples" = ["files/*.toml", "files/*.stl", "files/*.3mf", "files/tdcr_tpu95.gcode.3mf"]
+"softrobot_sim._res.examples" = ["files/*.toml", "files/*.stl", "files/*.3mf", "files/tdcr_tpu95.gcode.3mf",
+                                 "packs/*.toml"]
 
 [tool.setuptools.exclude-package-data]
 # 26 MB: kept in the repository / GitHub release, not in the pip wheel

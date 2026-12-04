@@ -512,7 +512,12 @@ class Session:
             info["samples_default"] = int(self.cfg.get("workspace", {}).get("samples", 150))
         info["design_search"] = "geometry" if (self.kind == "parametric_tdcr") else (
             "print" if self.kind == "part" else None)
-        info["load_unit"] = "N" if info["type"] == "tdcr" else "kPa"
+        from . import registry
+        rt = registry.robot_type(info["type"])
+        info["load_unit"] = rt.load_unit
+        info["type_info"] = rt.public()
+        proc = getattr(m, "process", None) or getattr(getattr(m, "planar", None), "process", None)
+        info["process"] = proc.public() if proc is not None else None
         info["default_max"] = self._default_max()
         info["default_steps"] = self._default_steps()
         return clean(info)
@@ -522,9 +527,8 @@ class Session:
             return float(max(sg["max_force"] for sg in self.model.segments))
         if self.kind == "parametric_tdcr":
             return float(self.cfg.get("loads", {}).get("max_tendon_force", 30.0))
-        c = self.cfg
-        return float(c["tendons"].get("max_force", 30.0)) if self.model.type == "tdcr" \
-            else float(c["pneumatic"].get("max_pressure_kPa", 100.0))
+        rt = self.model.robot
+        return float(self.cfg[rt.config_section].get(rt.max_load_key, rt.default_max_load))
 
     def _default_steps(self):
         if self.kind in ("parametric_tdcr", "tdcr3d"):
@@ -765,8 +769,48 @@ class Session:
             out.append({"name": n, "family": m.family, "shore": m.shore, "E0": m.initial_modulus(),
                         "uts": m.uts, "elong": m.elong_break, "kz_strength": m.kz_strength,
                         "kz_strain": m.kz_strain, "modulus_scale": m.modulus_scale,
-                        "source": m.source, "calibrated": "@" in n})
-        return clean({"materials": out, "interfaces": {k: dict(v) for k, v in inter.items()}})
+                        "source": m.source, "calibrated": "@" in n and not m.pack, "pack": m.pack})
+        from . import packs, registry
+        return clean({"materials": out, "interfaces": {k: dict(v) for k, v in inter.items()},
+                      "packs": packs.installed(), "processes": [p.public() for p in registry.processes()]})
+
+    # ------------------------------------------------------------ robot types, processes, material packs
+    @staticmethod
+    def types():
+        from . import registry
+        return clean({"robot_types": [r.public() for r in registry.robot_types()],
+                      "part_types": registry.part_types(),
+                      "processes": [p.public() for p in registry.processes()]})
+
+    @staticmethod
+    def packs_import(filename, data: bytes):
+        from . import packs
+        try:
+            return {"ok": True, **packs.install(data, Path(filename).name)}
+        except packs.PackError as e:
+            return {"ok": False, "error": str(e), **e.report}
+
+    @classmethod
+    def packs_import_path(cls, d):
+        """Install a pack that is already in the workspace or bundled (e.g. examples/packs/...)."""
+        p = safe_path(str(d.get("path", "")))
+        return cls.packs_import(p.name, p.read_bytes())
+
+    @staticmethod
+    def packs_remove(d):
+        from . import packs
+        return packs.remove(str(d.get("name", "")))
+
+    @staticmethod
+    def packs_export(d):
+        from . import packs
+        text = packs.export(d.get("materials") or [], str(d.get("name", "")), str(d.get("description", "")),
+                            str(d.get("author", "")), str(d.get("version", "1")), d.get("processes") or [])
+        out = RESULTS / "packs"
+        out.mkdir(parents=True, exist_ok=True)
+        f = out / f"{packs._slug(str(d.get('name', 'pack')))}.toml"
+        f.write_text(text, encoding="utf-8")
+        return {"path": rel(f), "file": str(f), "name": f.name}
 
     def _csv(self, header, rows):
         f = tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8", newline="")

@@ -54,8 +54,10 @@ def basquin_life(u, b=-0.10, sf=1.0):
         return 0.0
     sa = 0.5 * u
     sar = sa / (1.0 - sa)                       # Goodman, normalised by the static strength
-    N = 0.5 * (sar / sf) ** (1.0 / b)
-    return float(min(N, ENDURANCE))
+    # N = 0.5 (sar/sf)^(1/b), in logs: a tiny stress would overflow the power (inf, or OverflowError
+    # with plain Python floats) long before it is capped at the endurance limit
+    logN = math.log10(0.5) + math.log10(float(sar) / float(sf)) / float(b)
+    return float(ENDURANCE if logN >= math.log10(ENDURANCE) else 10.0 ** logN)
 
 
 EXTRA_FATIGUE = {            # scalar checks (Assessment.extra) that can fail by fatigue

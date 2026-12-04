@@ -121,6 +121,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.along(q.get("step", 0)))
             if p == "/api/materials":
                 return self._json(SESSION.materials())
+            if p == "/api/types":
+                return self._json(SESSION.types())
             if p == "/api/study":
                 return self._json(SESSION.study_info())
             if p == "/api/ping":
@@ -158,7 +160,19 @@ class Handler(BaseHTTPRequestHandler):
                 name = self.headers.get("X-Filename", "upload.bin")
                 from urllib.parse import unquote
                 return self._json(SESSION.upload(unquote(name), self._body()))
+            if p == "/api/packs/import":
+                from urllib.parse import unquote
+                name = unquote(self.headers.get("X-Filename", "pack.toml"))
+                r = SESSION.packs_import(name, self._body())
+                return self._json(r, 200 if r.get("ok") else 400)
             d = json.loads(self._body() or b"{}")
+            if p == "/api/packs/export":
+                return self._json(SESSION.packs_export(d))
+            if p == "/api/packs/remove":
+                return self._json(SESSION.packs_remove(d))
+            if p == "/api/packs/import_path":
+                r = SESSION.packs_import_path(d)
+                return self._json(r, 200 if r.get("ok") else 400)
             if p == "/api/inbox":
                 return self._json(SESSION.inbox_add(d["path"], d.get("source", "slicer")))
             if p == "/api/load":

@@ -30,8 +30,7 @@ def variant_list(patterns, infill_pcts, wall_loops):
 def _evaluate(pm, max_load, steps, target_angle):
     st = PartStudy(pm)
     vals = np.linspace(0.0, max_load, int(steps) + 1)
-    sign = 1.0 if pm.type == "tdcr" else -1.0
-    name, unit = ("tendon force", "N") if pm.type == "tdcr" else ("pressure", "kPa")
+    sign, name, unit = pm.robot.load_sign, pm.robot.actuation, pm.robot.load_unit
     sw = run_sweep(pm.rod, st.load_case, vals, pm.ctx, name, unit, extra_checks=st._extra, angle_sign=sign)
     if not sw.steps:
         return {"ok": False, "message": "no equilibrium at the first load step"}

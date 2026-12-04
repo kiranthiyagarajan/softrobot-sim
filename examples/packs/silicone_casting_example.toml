@@ -1,0 +1,47 @@
+# Example material pack: two common mould-cast silicones for soft actuators.
+#
+# Install it in the app with  File > Import material pack...  (or: softrobot-sim packs import <file>),
+# then use the materials in a design or part config together with the "cast" process, e.g.
+#
+#   process = "cast"                       # design files (top level)
+#   [part]  process = "cast"               # sliced files / meshes
+#   [materials]  1 = "Ecoflex_00-30"
+#
+# Values are NOMINAL datasheet values (Smooth-On technical bulletins: tensile strength, 100 % modulus,
+# elongation at break, tear strength, specific gravity). The tension curve
+#   P(e) = (E0 - E_inf) * eps_soft * tanh(e / eps_soft) + E_inf * e
+# was fitted so that P(100 %) equals the datasheet 100 % modulus. Creep and fatigue values are the
+# generic placeholders. Calibrate with your own castings before relying on the numbers.
+
+[pack]
+name = "Example: cast silicones"
+description = "Ecoflex 00-30 and Dragon Skin 10, nominal datasheet values (use with process = \"cast\")"
+author = "SoftRobot Sim examples"
+version = "1"
+format = 1
+
+[material."Ecoflex_00-30"]
+family = "silicone"
+model = "hyperelastic"
+shore = "00-30"
+density = 1070
+E0 = 0.09                 # MPa; P(100 %) = 0.069 MPa (datasheet 100 % modulus 10 psi)
+E_inf = 0.05
+eps_soft = 0.5
+uts = 1.38                # 200 psi
+elong_break = 9.0         # 900 %
+tear_energy = 6.65        # 38 pli
+source = "nominal datasheet values (Smooth-On Ecoflex 00-30) - calibrate with your castings"
+
+[material."Dragon_Skin_10"]
+family = "silicone"
+model = "hyperelastic"
+shore = "10A"
+density = 1070
+E0 = 0.20                 # MPa; P(100 %) = 0.153 MPa (datasheet 100 % modulus 22 psi)
+E_inf = 0.11
+eps_soft = 0.5
+uts = 3.28                # 475 psi
+elong_break = 10.0        # 1000 %
+tear_energy = 17.9        # 102 pli
+source = "nominal datasheet values (Smooth-On Dragon Skin 10) - calibrate with your castings"

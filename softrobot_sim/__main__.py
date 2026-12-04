@@ -7,6 +7,7 @@ SoftRobot Sim command dispatcher: python -m softrobot_sim <command> [...]  (also
   design     inverse design (geometry or print settings for a target behaviour)
   hook       slicer post-processing hook (send each sliced file to the app)
   shortcut   add SoftRobot Sim to the Windows desktop and Start menu (--remove to take it away)
+  packs      material packs: list, import, check, export, remove; robot types and processes
   paths      show where resources and the writable workspace are
 
 Run "<command> -h" for its options.
@@ -22,6 +23,7 @@ COMMANDS = {
     "design": ("softrobot_sim.cli_design", "main"),
     "hook": ("softrobot_sim.slicer_hook", "main"),
     "shortcut": ("softrobot_sim.desktop", "main"),
+    "packs": ("softrobot_sim.cli_packs", "main"),
 }
 
 

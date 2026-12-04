@@ -62,6 +62,25 @@ stiff.
   variants. Calibrated materials `name@tag` live in `data/materials_user.toml` and override the
   library.
 - `get_interface(a, b)` returns the bond strength and Kt for multi-material boundaries.
+- **Material packs (`packs.py`):** shareable TOML files in `<workspace>/data/packs/` with `[pack]`,
+  `[material."X"]` (may use `based_on`), `[interface."A-B"]` and `[process.key]`. `load_library`
+  merges layers in order: built-in library → packs (file-name order) → user calibrations, all through
+  `packs.merge_layer`, which resolves `based_on` against earlier layers, the same layer or the
+  `TPU_<n>A` pattern. `packs.check` validates a pack before `install` writes it (errors refuse,
+  warnings are reported); `export` writes self-contained packs. Packs are data only and cannot
+  replace a built-in process. `tomlw.py` is the small TOML writer used by `export` and calibration.
+
+### 4a. Robot types and processes (`registry.py`)
+`RobotType` describes a robot family: its label, actuation and load unit (`load_sign`,
+`config_section`, `max_load_key`), how a design TOML is built (`from_design`) and whether sliced files
+and meshes go through the part pipeline (`part_pipeline`). `loader.build` dispatches on
+`registry.robot_type(d["type"])`; `part_model`, `part_study`, `print_study`, `calibrate` and the server
+read labels and load handling from `pm.robot`, not from `if type == ...` branches. Built-in types:
+`tdcr`, `tdcr3d`, `pneumatic`.
+`Process` describes how the part is made: `set` and `scale` change material fields
+(`Process.apply(mat)` returns a copy). Built-ins: `fdm` (no change) and `cast` (all `kz_*` factors
+and `layer_Kt` = 1, i.e. isotropic). Packs may add more. A design picks one with top-level
+`process = "..."`; sliced files and meshes with `[part] process`.
 
 ### 5. Rod solver (`rod.py`)
 A planar, extensible Kirchhoff (Cosserat) rod:
@@ -196,7 +215,12 @@ Long tasks run as a single background `Job`; the front end polls `/api/job` for 
 | GET | `/api/section?step&s` | stress/strain map of one cross-section |
 | GET | `/api/along?step` | utilisation along the robot |
 | POST | `/api/config` `{text}` or `{patch}` | edit the part's TOML |
-| GET | `/api/materials` | library and calibrated materials |
+| GET | `/api/materials` | library, calibrated and pack materials, installed packs, processes |
+| GET | `/api/types` | registered robot types and processes |
+| POST | `/api/packs/import` | check and install a pack (raw body, `X-Filename`); 400 with the report if refused |
+| POST | `/api/packs/import_path` `{path}` | same, from a file on disk |
+| POST | `/api/packs/export` `{materials, name, description, author, version, processes}` | write `results/packs/<name>.toml` |
+| POST | `/api/packs/remove` `{name}` | uninstall a pack |
 | POST | `/api/calibrate/<kind>` | bending, tensile, failure, interface, creep, fatigue (job) |
 | POST | `/api/creep` `{load}` | angle, drift and utilisation after each hold time (job) |
 | POST | `/api/workspace` `{samples, payload}` | 3-D workspace and payload map (job) |
@@ -226,6 +250,10 @@ viewport), `P` (charts) and `ST` (print study).
 - **New parametric robot:** add a generator to `geometry/parametric.py` and a `designs/*.toml`.
 - **New inverse-design variable:** add its TOML path and bounds in `inverse_design.default_variables`
   (keep dependent dimensions valid in `_apply`).
+- **New robot type:** `registry.register_robot_type(RobotType(...))` with a `from_design` builder
+  (and `part_pipeline=True` if sliced files apply). The loader, studies, server and UI labels follow.
+- **New manufacturing process:** `registry.register_process(Process(...))` in code, or a
+  `[process.key]` block in a material pack.
 - **New 3-D robot type:** build its `Element` list (sections with all lumens), wrap it in `Rod3D`, and
   return an `analysis.SweepResult` from a sweep. The server, report and UI then work unchanged.
 - **New infill pattern:** add a mask in `virtual_slicer.pattern_mask` and a load-bearing efficiency in

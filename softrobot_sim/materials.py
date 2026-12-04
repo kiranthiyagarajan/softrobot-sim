@@ -92,6 +92,7 @@ class Material:
     shore: str = ""
     source: str = "library default (typical datasheet range) - calibrate with your prints"
     notes: str = ""
+    pack: str = ""                   # material pack it came from ("" = built-in library / your calibrations)
 
     # ------------------------------------------------------------------ setup
     def __post_init__(self):
@@ -270,7 +271,8 @@ def _mat_from_dict(name, d):
 
 
 def load_library(include_user=True):
-    """Return (materials dict, interfaces dict, shore table)."""
+    """Return (materials dict, interfaces dict, shore table): the built-in library, then the installed
+    material packs (packs.py), then your calibrations (data/materials_user.toml); later layers win."""
     base = _load_toml(LIB_FILE)
     mats = {}
     for name, d in base.get("material", {}).items():
@@ -278,16 +280,10 @@ def load_library(include_user=True):
     inter = dict(base.get("interface", {}))
     shore = base.get("tpu_shore_table", {})
     if include_user:
-        user = _load_toml(USER_LIB_FILE)
-        for name, d in user.get("material", {}).items():
-            parent = d.get("based_on")
-            if parent and parent in mats:
-                m = mats[parent].to_dict()
-                m.update(d)
-                mats[name] = _mat_from_dict(name, m)
-            else:
-                mats[name] = _mat_from_dict(name, d)
-        inter.update(user.get("interface", {}))
+        from .packs import pack_layers, merge_layer
+        for pack_name, data in pack_layers():
+            merge_layer(mats, inter, data, pack_name)
+        merge_layer(mats, inter, _load_toml(USER_LIB_FILE))
     return mats, inter, shore
 
 

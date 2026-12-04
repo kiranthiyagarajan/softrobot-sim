@@ -12,6 +12,7 @@ target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 - [4. Reading the results](#4-reading-the-results)
 - [5. Settings for your part](#5-settings-for-your-part)
 - [6. Calibrating with test prints](#6-calibrating-with-test-prints)
+  - [Material packs and manufacturing processes](#material-packs-and-manufacturing-processes)
 - [7. Print-settings study](#7-print-settings-study-no-re-slicing)
 - [8. 3-D and multi-segment robots](#8-3-d-and-multi-segment-robots)
 - [9. Fatigue life and creep](#9-fatigue-life-and-creep)
@@ -187,6 +188,7 @@ Each input file has a `<file>.toml` next to it (designs are their own TOML). The
 ```toml
 [part]
 type = "tdcr"              # "tdcr" or "pneumatic"
+process = "fdm"            # "fdm" (printed) or "cast" (moulded, isotropic); packs can add more
 axis = "auto"              # robot axis: auto (longest), x, y, z
 base = "min"               # clamped end: min or max along the axis
 clamp_length = 5.0         # mm of the base held by the clamp
@@ -222,6 +224,67 @@ Settings → materials. Click **Example data** to see the format.
 The step-by-step procedure (what to print, how to clamp, how to measure the angle, which test matters
 most) is in **[TEST_PROCEDURE.md](TEST_PROCEDURE.md)**. In short: **one bend test of your robot** is the
 most valuable test, because it fits stiffness and tendon friction together.
+
+### Material packs and manufacturing processes
+
+A **material pack** is a small TOML file of materials, multi-material bonds and manufacturing
+processes, so one lab's calibrated filaments (or a set of casting silicones) can be shared and
+installed in one step. Packs are data only: they contain numbers, never code.
+
+- **Install:** File → **Import material pack…**, or the ◆ button in the Material Library title, then
+  pick a `.toml`. The pack is checked first; errors (a missing stiffness, a negative strength, a
+  `based_on` that does not exist) refuse it with a report, warnings (an unusual value, a name that
+  overrides a built-in material) are shown but it installs. Pack materials get a ◆ marker.
+- **Share your calibrations:** File → **Export material pack…**, tick the materials (your calibrations
+  are ticked already) and give the pack a name. The file is written in full, so it works on an
+  installation that does not have your calibrations.
+- **Remove:** File → **Material packs…** → Remove (click twice).
+- **Try it:** the Material packs window has **Install example: cast silicones** (Ecoflex 00-30 and
+  Dragon Skin 10, nominal datasheet values; calibrate before trusting them).
+
+Load order: built-in library → packs (in file-name order) → your own calibrations, so a calibration
+always wins. Packs live in `data/packs/` in the workspace folder.
+
+A pack file looks like this:
+
+```toml
+[pack]
+name = "Lab TPU"
+description = "X1C, 0.4 mm nozzle, 230 C"
+author = "Soft robotics lab"
+version = "2"
+format = 1
+
+[material."TPU_95A@lab"]
+based_on = "TPU_95A"        # start from an existing material (built-in, earlier pack or this pack)
+E0 = 31.0                   # then change only what you measured
+kz_strength = 0.62
+
+[interface."TPU_95A@lab-PLA"]
+bond_strength = 3.1         # MPa, bond between two materials (or families)
+
+[process.sls]               # a manufacturing process (optional)
+label = "SLS powder bed"
+layered = true
+scale = { kz_strength = 1.2 }
+set = { layer_Kt = 1.1 }
+```
+
+The **manufacturing process** says how the part was made. `fdm` (the default) applies each
+material's interlayer factors; `cast` treats the part as moulded, with no layers, so it is isotropic.
+Choose it with `process = "cast"` at the top of a design file, or Settings → Part → **process** for a
+sliced file or mesh. The window shows it as **Made by**.
+
+From the command line:
+
+```bash
+softrobot-sim packs list
+softrobot-sim packs check lab_tpu.toml       # check only
+softrobot-sim packs import lab_tpu.toml
+softrobot-sim packs export -o lab_tpu.toml --name "Lab TPU" "TPU_95A@lab"
+softrobot-sim packs remove "Lab TPU"
+softrobot-sim packs types                    # robot types and processes
+```
 
 ## 7. Print-settings study (no re-slicing)
 

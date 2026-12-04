@@ -709,7 +709,8 @@ function renderInspector() {
     h += comp("limits", "Limits & key numbers", kv(kn) + `<div style="margin-top:6px">${lb}</div>`, gov ? esc(sw.limits[gov].label.split(" (")[0]) : "");
   }
   // model
-  const mb = [["Name", m.name, "txt"], ["Robot type", m.type === "tdcr" ? "Tendon-driven (TDCR)" : "Pneumatic bending", "txt"],
+  const mb = [["Name", m.name, "txt"], ["Robot type", m.type_info ? m.type_info.label : m.type, "txt"],
+              ...(m.process ? [["Made by", m.process.label + (m.process.source !== "built-in" ? ` (pack: ${m.process.source})` : ""), "txt"]] : []),
               ["Source", m.kind === "parametric_tdcr" ? "parametric design" : m.kind === "tdcr3d" ? "3-D multi-segment design" : (m.source_kind || "part"), "txt"],
               ["Length", `${fmt(m.length, 1)} mm`], ["Print orientation", m.ctx.orientation, "txt"],
               ["Layer height", `${fmt(m.ctx.layer_height, 2)} mm`]];
@@ -828,7 +829,7 @@ function renderTree() {
   kids += node("body", 1, "link", "body", `${regs.length} features`, { kids: body });
   if (m.type === "tdcr") kids += node("tendon", 1, "tendon", "tendon", `μ ${fmt((m.settings.tendons || {}).friction_mu ?? NaN, 2)}`);
   const voids = m.voids || [];
-  if (voids.length) kids += node("voids", 1, "cavity", m.type === "pneumatic" ? "chambers / channels" : "lumens / holes", `${voids.length}`,
+  if (voids.length) kids += node("voids", 1, "cavity", m.type_info ? m.type_info.void_label : "voids", `${voids.length}`,
     { kids: voids.map((v, i) => node("void" + i, 2, "cavity", v.kind, `${fmt(v.s0, 1)}–${fmt(v.s1, 1)} · ${fmt(v.area, 1)} mm²`)).join("") });
   kids += node("mats", 1, "mat", "materials", `${m.materials.length}`, {
     kids: m.materials.map((mt, i) => `<div class="tnode" style="padding-left:${6 + 2 * 14}px"><span class="caret"></span><span class="dot" style="background:${MAT_COLORS[i % 5]}"></span><span class="lbl">${esc(mt.name)}</span><span class="meta">${esc(mt.family)}</span></div>`).join("")
@@ -995,14 +996,14 @@ async function loadModel(path, autoRun = true) {
 }
 function applyModel(info) {
   S.model = info; S.sweep = null; S.frames = []; S.step = 0; S.lastInt = -1; S.sel = null; S.selRegion = null; S.section = null; S.along = null; S.calib = null;
-  $("#modelChip").innerHTML = `<b>${esc(info.name)}</b> · ${info.is3d ? `3-D, ${info.segments3d.length} segment${info.segments3d.length > 1 ? "s" : ""}` : info.type === "tdcr" ? "tendon-driven" : "pneumatic"} · ${fmt(info.length, 1)} mm`;
+  $("#modelChip").innerHTML = `<b>${esc(info.name)}</b> · ${info.is3d ? `3-D, ${info.segments3d.length} segment${info.segments3d.length > 1 ? "s" : ""}` : (info.type_info ? info.type_info.short : info.type)}${info.process && info.process.key !== "fdm" ? " · " + esc(info.process.label) : ""} · ${fmt(info.length, 1)} mm`;
   $("#ctl3d").classList.toggle("hidden", !info.is3d);
   if (info.is3d) {
     $("#seg3d").innerHTML = `<option value="">all</option>` + info.segments3d.map((sg, j) => `<option value="${j}">${j + 1} (${fmt(sg.length, 0)} mm)</option>`).join("");
     $("#pl3d").value = 0;
   }
   $("#maxLoad").value = info.default_max; $("#nSteps").value = info.default_steps;
-  $("#unitLbl").textContent = info.load_unit; $("#bendLoadH").textContent = info.type === "tdcr" ? "tendon force [N]" : "pressure [kPa]";
+  $("#unitLbl").textContent = info.load_unit; $("#bendLoadH").textContent = `${info.type_info ? info.type_info.actuation : "load"} [${info.load_unit}]`;
   $$(".fricrow").forEach(e => e.classList.toggle("hidden", info.type !== "tdcr"));
   $("#timeline").max = 0; $("#timeline").value = 0;
   buildScene(info);
@@ -1054,9 +1055,10 @@ function renderFiles() {
 async function loadMaterials() {
   try {
     const r = await api("/api/materials");
-    S.mats = r.materials;
+    S.mats = r.materials; S.packs = r.packs || []; S.processes = r.processes || [];
     $("#matCount").textContent = S.mats.length;
-    $("#matlist").innerHTML = S.mats.map(m => `<div class="mrow${m.calibrated ? " cal" : ""}" title="${esc(m.source || "")}"><span>${esc(m.name)}</span><span>${m.E0 !== null ? fmt(m.E0, 1) + " MPa" : ""}</span></div>`).join("");
+    $("#matlist").innerHTML = S.mats.map(m => `<div class="mrow${m.calibrated ? " cal" : ""}${m.pack ? " pk" : ""}" title="${esc((m.pack ? `From material pack "${m.pack}". ` : "") + (m.source || ""))}"><span>${esc(m.name)}</span><span>${m.E0 !== null ? fmt(m.E0, m.E0 < 1 ? 3 : 1) + " MPa" : ""}</span></div>`).join("");
+    setSpecOptions();
     const base = S.mats.filter(m => !m.name.match(/^TPU_\d+A$/) || [60, 70, 80, 85, 90, 95, 98].includes(+m.name.slice(4, -1)) || m.calibrated);
     $("#tenMat").innerHTML = S.mats.map(m => `<option>${esc(m.name)}</option>`).join("");
     if (S.mats.find(m => m.name === "TPU_95A")) $("#tenMat").value = "TPU_95A";
@@ -1077,7 +1079,7 @@ async function uploadFile(file) {
 
 // ====================================================================== settings
 const SPEC = [
-  ["part", "Part", [["type", "select", ["tdcr", "pneumatic"]], ["axis", "select", ["auto", "x", "y", "z"]], ["base", "select", ["min", "max"]],
+  ["part", "Part", [["type", "select", ["tdcr", "pneumatic"]], ["process", "select", ["fdm", "cast"]], ["axis", "select", ["auto", "x", "y", "z"]], ["base", "select", ["min", "max"]],
     ["clamp_length", "num", "mm"], ["slice_thickness", "num", "mm"], ["voxel", "num", "mm"],
     ["print_orientation", "select", ["auto", "vertical", "flat_y", "flat_z"]], ["object", "text"]]],
   ["tendons", "Tendons", [["friction_mu", "num"], ["max_force", "num", "N"], ["antagonist_pretension", "num", "N"],
@@ -1085,6 +1087,13 @@ const SPEC = [
   ["pneumatic", "Pneumatic", [["max_pressure_kPa", "num", "kPa"], ["corner_radius", "num", "mm"], ["bend_direction", "text"]], "pneumatic"],
   ["loads", "Loads", [["steps", "int"], ["base_angle_deg", "num", "°"], ["gravity", "bool"]]],
 ];
+// robot types and processes come from the server's registry (packs can add processes)
+function setSpecOptions() {
+  const part = SPEC.find(s => s[0] === "part")[2];
+  const set = (k, vals) => { const f = part.find(x => x[0] === k); if (f && vals && vals.length) f[2] = vals; };
+  if (S.types) set("type", S.types.part_types);
+  if (S.processes && S.processes.length) set("process", S.processes.map(p => p.key));
+}
 function renderSettings() {
   const m = S.model, el = $("#settings");
   if (!m) { el.innerHTML = `<div class="empty-note">No model.</div>`; return; }
@@ -1315,6 +1324,9 @@ function doAction(a) {
     case "stl": (async () => {
       try { const r = await runJob("/api/export_stl", {}, "Exporting STL…"); toast(`Exported: ${r.files.join(", ")}`, true); } catch (e) { toast(e.message); }
     })(); break;
+    case "pack-import": $("#packInput").click(); break;
+    case "pack-export": showPackExport(); break;
+    case "packs": showPacks(); break;
     case "validation": showValidation(); break;
     case "creep": showCreep(); break;
     case "workspace": showWorkspace(); break;
@@ -1519,6 +1531,7 @@ function initChrome() {
   const dz = $("#dropzone");
   dz.onclick = () => $("#fileInput").click();
   $("#fileInput").onchange = e => { const f = e.target.files[0]; if (f) uploadFile(f); e.target.value = ""; };
+  $("#packInput").onchange = e => { const f = e.target.files[0]; if (f) importPack(f); e.target.value = ""; };
   ["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
   ["dragleave", "drop"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); if (ev === "drop" || e.target === document.documentElement) dz.classList.remove("over"); }));
   document.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) uploadFile(f); });
@@ -1741,6 +1754,7 @@ async function boot() {
     }
   }
   logLine("SoftRobot Sim ready. Pick a file in the Resource Browser (Help → Getting started).");
+  try { S.types = await api("/api/types"); } catch (e) { /* older server */ }
   await Promise.all([loadFiles(), loadMaterials()]);
   try {
     const info = await api("/api/model");
@@ -1794,4 +1808,95 @@ async function pollInbox() {
     if (pg.inbox && pg.inbox.version > S.inboxSeen) await takeInbox(pg.inbox);
   } catch (e) { /* server stopped */ }
 }
+// ====================================================================== material packs
+function packReportHtml(r) {
+  const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+  let h = "";
+  if (r.errors && r.errors.length) h += `<p><b>Not installed</b> - please fix:</p><ul class="packrep">${li(r.errors)}</ul>`;
+  if (r.materials && r.materials.length) h += `<p>Materials: ${r.materials.map(esc).join(", ")}</p>`;
+  if (r.interfaces && r.interfaces.length) h += `<p>Multi-material bonds: ${r.interfaces.map(esc).join(", ")}</p>`;
+  if (r.processes && r.processes.length) h += `<p>Processes: ${r.processes.map(esc).join(", ")}</p>`;
+  if (r.warnings && r.warnings.length) h += `<p>Notes:</p><ul class="packrep">${li(r.warnings)}</ul>`;
+  return h;
+}
+async function afterPackChange(msg) {
+  await loadMaterials();
+  if (S.model) logLine(`${msg} - reload the model (F5) to use the changed materials.`);
+}
+async function importPack(file) {
+  try {
+    const r = await (await fetch("/api/packs/import", { method: "POST", headers: { "X-Filename": encodeURIComponent(file.name) }, body: file })).json();
+    if (!r.ok && !(r.errors && r.errors.length)) throw new Error(r.error || "import failed");
+    if (r.ok) {
+      await afterPackChange(`Material pack "${r.name}" ${r.replaced ? "updated" : "installed"}`);
+      openModal(`Material pack ${r.replaced ? "updated" : "installed"}: ${r.name}`, packReportHtml(r) +
+        `<p class="muted">Use its materials by name in a design or part config (Settings).</p>`);
+    } else {
+      openModal(`Could not install ${file.name}`, packReportHtml(r));
+    }
+  } catch (e) { toast(e.message); }
+}
+function showPacks() {
+  const P = S.packs || [];
+  const cards = P.length ? P.map((p, i) => `<div class="packcard${p.error ? " bad" : ""}">
+      <div class="ph"><b>${esc(p.name)}</b><span class="muted">${p.version ? "v" + esc(p.version) : ""}</span>
+        <button class="btn" data-rm="${i}">Remove</button></div>
+      ${p.error ? `<div class="pm">Cannot be read: ${esc(p.error)}</div>` : ""}
+      ${p.description ? `<div class="pm">${esc(p.description)}</div>` : ""}
+      ${p.author ? `<div class="pm">By ${esc(p.author)}</div>` : ""}
+      <div class="pm">${[p.materials.length ? `${p.materials.length} material${p.materials.length > 1 ? "s" : ""}: ${p.materials.map(esc).join(", ")}` : "",
+        p.interfaces.length ? `bonds: ${p.interfaces.map(esc).join(", ")}` : "",
+        p.processes.length ? `processes: ${p.processes.map(esc).join(", ")}` : ""].filter(Boolean).join(" · ")}</div>
+      <div class="pm">${esc(p.file)}</div></div>`).join("")
+    : `<p class="muted">No material packs installed.</p>`;
+  const procs = (S.processes || []).map(p => `<li><b>${esc(p.key)}</b> - ${esc(p.label)}${p.source !== "built-in" ? ` (pack: ${esc(p.source)})` : ""}${p.description ? `: ${esc(p.description)}` : ""}</li>`).join("");
+  openModal("Material packs", `<p>A material pack is a file of materials, multi-material bonds and manufacturing
+    processes, e.g. one lab's calibrated filaments or the silicones for casting. Packs load after the built-in
+    library and before your own calibrations.</p>${cards}
+    <p><button class="btn primary" id="pkImport">Import pack…</button> <button class="btn" id="pkExport">Export pack…</button>
+    <button class="btn" id="pkExample">Install example: cast silicones</button></p>
+    <p>Manufacturing processes (choose one with <code>process = "…"</code> in a design, or Settings → Part → process):</p><ul>${procs}</ul>`);
+  $("#pkImport").onclick = () => $("#packInput").click();
+  $("#pkExport").onclick = () => showPackExport();
+  $("#pkExample").onclick = async () => {
+    try {
+      const r = await (await fetch("/api/packs/import_path", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "examples/packs/silicone_casting_example.toml" }) })).json();
+      if (!r.ok) return openModal("Could not install the example", r.errors ? packReportHtml(r) : esc(r.error || "failed"));
+      await afterPackChange(`Material pack "${r.name}" installed`); showPacks(); toast(`Installed "${r.name}"`, true);
+    } catch (e) { toast(e.message); }
+  };
+  $$("[data-rm]", $("#modalBody")).forEach(b => b.onclick = async () => {
+    const p = P[+b.dataset.rm];
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Click again to remove"; return; }
+    try { await api("/api/packs/remove", { name: p.file }); await afterPackChange(`Material pack "${p.name}" removed`); showPacks(); }
+    catch (e) { toast(e.message); }
+  });
+}
+function showPackExport() {
+  const mats = [...(S.mats || [])].sort((a, b) => (b.calibrated - a.calibrated) || (!!b.pack - !!a.pack) || a.name.localeCompare(b.name));
+  const procs = (S.processes || []).filter(p => p.source !== "built-in");
+  openModal("Export material pack", `<p>Writes the chosen materials (in full, so the file does not depend on this
+    installation), the bonds between them and any pack processes into one file to share.</p>
+    <div class="sform"><label>Pack name <input id="pxName" value="My materials"></label>
+    <label>Description <input id="pxDesc" placeholder="printer, nozzle, settings…"></label>
+    <label>Author <input id="pxAuth"></label></div>
+    <p>Materials (your calibrations are ticked):</p>
+    <div class="packlist">${mats.map((m, i) => `<label><input type="checkbox" data-pm="${i}" ${m.calibrated ? "checked" : ""}> ${esc(m.name)}
+      <span class="muted">${m.pack ? "pack: " + esc(m.pack) : m.calibrated ? "calibrated" : ""}</span></label>`).join("")}</div>
+    ${procs.length ? `<p>Processes:</p><div class="packlist">${procs.map((p, i) => `<label><input type="checkbox" data-pp="${i}"> ${esc(p.label)} (${esc(p.key)})</label>`).join("")}</div>` : ""}
+    <p><button class="btn primary" id="pxGo">Export</button></p>`);
+  $("#pxGo").onclick = async () => {
+    const names = $$("[data-pm]", $("#modalBody")).filter(c => c.checked).map(c => mats[+c.dataset.pm].name);
+    const pk = $$("[data-pp]", $("#modalBody")).filter(c => c.checked).map(c => procs[+c.dataset.pp].key);
+    try {
+      const r = await api("/api/packs/export", { name: $("#pxName").value, description: $("#pxDesc").value,
+                                                 author: $("#pxAuth").value, materials: names, processes: pk });
+      logLine(`Material pack written: ${r.file}`);
+      const a = document.createElement("a"); a.href = "/" + r.path; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+      closeModal(); toast(`Exported ${names.length} material${names.length === 1 ? "" : "s"} to ${r.name}`, true);
+    } catch (e) { toast(e.message); }
+  };
+}
+
 boot();

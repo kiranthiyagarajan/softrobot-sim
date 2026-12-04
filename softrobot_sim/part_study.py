@@ -97,15 +97,12 @@ class PartStudy:
         pm = self.pm
         ld = pm.cfg["loads"]
         n = int(steps or ld.get("steps", 25))
-        if pm.type == "tdcr":
-            vmax = float(max_load or pm.cfg["tendons"].get("max_force", 30.0))
-            name, unit = "tendon force", "N"
-        else:
-            vmax = float(max_load or pm.cfg["pneumatic"].get("max_pressure_kPa", 100.0))
-            name, unit = "pressure", "kPa"
+        rt = pm.robot                                 # load name, unit, range and sign: see registry.py
+        vmax = float(max_load or pm.cfg[rt.config_section].get(rt.max_load_key, rt.default_max_load))
+        name, unit = rt.actuation, rt.load_unit
         vals = np.linspace(0.0, vmax, n + 1)
-        # report pneumatic bending (away from the chambers, toward the base) as a positive angle
-        sign = 1.0 if pm.type == "tdcr" else -1.0
+        # e.g. pneumatic bending (away from the chambers, toward the base) is reported as a positive angle
+        sign = rt.load_sign
         sw = run_sweep(pm.rod, self.load_case, vals, pm.ctx, name, unit, extra_checks=self._extra,
                        verbose=verbose, angle_sign=sign)
         find_limits(sw, vmax)

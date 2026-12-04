@@ -24,6 +24,10 @@
         <hr>
         <button data-act="report">Write report (Markdown + figures)</button>
         <button data-act="stl">Export STL per material</button>
+        <hr>
+        <button data-act="pack-import">Import material pack…</button>
+        <button data-act="pack-export">Export material pack…</button>
+        <button data-act="packs">Material packs…</button>
       </div>
     </div>
     <div class="menu" data-menu>
@@ -101,8 +105,10 @@
       </div>
     </div>
     <div class="panel" style="max-height:40%">
-      <div class="panel-title"><span class="grip">⋮⋮</span>Material Library<span class="sp"></span><span class="muted" id="matCount"></span></div>
+      <div class="panel-title"><span class="grip">⋮⋮</span>Material Library<span class="sp"></span><span class="muted" id="matCount"></span>
+        <button class="icon-btn" data-act="packs" title="Material packs: import, export, remove"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11zm0 2.2 6.6 3.3L12 10.8 5.4 7.5zM5 9.1l6 3v7.6l-6-3zm8 10.6v-7.6l6-3v7.6z"/></svg></button></div>
       <div class="panel-body matlist" id="matlist"></div>
+      <input type="file" id="packInput" class="hidden" accept=".toml">
     </div>
   </aside>
   <div class="splitter" id="lsplit"></div>

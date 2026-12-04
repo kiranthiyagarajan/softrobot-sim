@@ -10,7 +10,7 @@ from .geometry.voxel import from_gcode, from_bodies
 from .geometry import parametric
 from .part_model import PartModel, merge_cfg
 from .part_study import PartStudy
-from .tdcr import TDCRModel
+from . import registry
 
 
 GEOMETRY_EXT = (".gcode", ".gco", ".g", ".3mf", ".stl", ".obj", ".step", ".stp", ".bgcode")
@@ -70,7 +70,8 @@ def default_config_text(vm, guess_type):
 # Units: mm, N, kPa.
 
 [part]
-type = "{guess_type}"        # tdcr | pneumatic
+type = "{guess_type}"        # {" | ".join(registry.part_types())}
+process = "fdm"        # how it is made: {" | ".join(p.key for p in registry.processes())} (packs can add more)
 axis = "auto"          # robot axis in BUILD coordinates: auto (longest) | x | y | z
 base = "min"           # which end is clamped: min | max (along the axis)
 clamp_length = 0.0     # mm of the base end held in the clamp (not simulated)
@@ -110,19 +111,11 @@ def build(input_path, config_path=None, overrides=None, verbose=True, write_defa
     p = Path(input_path)
     if p.suffix.lower() == ".toml":
         d = load_toml(p)
-        typ = d.get("type", "tdcr")
-        if typ == "tdcr3d" or (typ == "tdcr" and d.get("segments")):
-            from .tdcr3d import TDCR3DModel
-            return "tdcr3d", TDCR3DModel(d, material_overrides=overrides), None, d
-        if typ == "tdcr" and d.get("model", "beam") != "voxel":
-            m = TDCRModel(d, material_overrides=overrides)
-            return "parametric_tdcr", m, None, d
-        # pneumatic (or voxel-based tdcr): generate geometry and use the part pipeline
-        vm = parametric.pneumatic_voxels(d) if typ == "pneumatic" else parametric.tdcr_voxels(d)
-        cfg = merge_cfg(d.get("simulation", {}))
-        cfg["part"]["type"] = typ
-        pm = PartModel(vm, cfg, material_overrides=overrides)
-        return "part", pm, PartStudy(pm), cfg
+        rt = registry.robot_type(d.get("type", "tdcr"))       # each robot type builds its own model
+        registry.process(d.get("process"))                     # unknown process: fail early, clearly
+        if rt.from_design is None:
+            raise ValueError(f"robot type '{rt.key}' cannot be built from a design file")
+        return rt.from_design(d, overrides)
     cfgp = find_config(p, config_path)
     user_cfg = load_toml(cfgp) if cfgp.exists() else {}
     vm = voxelise_file(p, user_cfg, verbose)

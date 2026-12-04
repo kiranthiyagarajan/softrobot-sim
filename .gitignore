@@ -13,6 +13,7 @@ uploads/
 
 # user data / calibrations (personal printer data)
 data/materials_user.toml
+data/packs/
 
 # local tool settings
 .claude/settings.local.json

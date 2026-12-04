@@ -21,17 +21,11 @@ from pathlib import Path
 import numpy as np
 
 from .materials import USER_LIB_FILE, get_material, load_library
+from . import tomlw
 
 
 # ------------------------------------------------------------------ toml writer
-def _toml_val(v):
-    if isinstance(v, bool):
-        return "true" if v else "false"
-    if isinstance(v, (int, float, np.floating, np.integer)):
-        return repr(float(v)) if isinstance(v, (float, np.floating)) else str(int(v))
-    if isinstance(v, (list, tuple, np.ndarray)):
-        return "[" + ", ".join(_toml_val(x) for x in v) + "]"
-    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+_toml_val = tomlw.value          # shared with material packs
 
 
 def _read_user():
@@ -180,8 +174,7 @@ def _sim_angles(model_kind, model, study, loads):
     if model_kind == "parametric_tdcr":
         sw = run_sweep(model.rod, model.load_case, vals, model.ctx, "load", "")
     else:
-        sign = 1.0 if model.type == "tdcr" else -1.0
-        sw = run_sweep(model.rod, study.load_case, vals, model.ctx, "load", "", angle_sign=sign)
+        sw = run_sweep(model.rod, study.load_case, vals, model.ctx, "load", "", angle_sign=model.robot.load_sign)
     a = np.full(len(loads), np.nan)
     a[: max(0, len(sw.steps) - 1)] = sw.angles[1:]
     return a

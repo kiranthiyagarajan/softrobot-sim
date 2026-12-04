@@ -28,7 +28,7 @@ from .analysis import run_sweep, find_limits
 
 
 DEFAULT_CFG = {
-    "part": {"type": "tdcr", "axis": "auto", "base": "min", "clamp_length": 0.0,
+    "part": {"type": "tdcr", "process": "fdm", "axis": "auto", "base": "min", "clamp_length": 0.0,
              "slice_thickness": 0.4, "voxel": 0.1, "object": "", "print_orientation": "auto",
              "contact_window": 8.0},
     "materials": {},
@@ -72,6 +72,12 @@ class PartModel:
         self.info = {}
         pc = self.cfg["part"]
         self.type = pc["type"].lower()
+        from . import registry
+        self.robot = registry.robot_type(self.type)
+        if not self.robot.part_pipeline:
+            raise ValueError(f"[part] type = '{self.type}' cannot be analysed from a sliced file or mesh "
+                             f"(use one of: {', '.join(registry.part_types())})")
+        self.process = registry.process(pc.get("process"))
         self._materials(material_overrides or {})
         self._orient()
         self._slices()
@@ -96,7 +102,7 @@ class PartModel:
                 fn = self.vm.print_summary.get("tool_filament", {}).get(t, ("", ""))
                 self.warnings.append(f"Extruder {t+1} filament '{fn[0] or fn[1]}' mapped to library "
                                      f"material '{name}' (override in [materials] if wrong / calibrated).")
-            self.tool_mat[t] = overrides.get(name) or get_material(name)
+            self.tool_mat[t] = self.process.apply(overrides.get(name) or get_material(name))
 
     # ------------------------------------------------------------------ axis
     def _orient(self):

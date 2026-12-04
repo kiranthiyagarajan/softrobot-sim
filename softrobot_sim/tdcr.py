@@ -52,7 +52,9 @@ class TDCRModel:
         pr = design.get("print", {})
         self.L = float(g["length"])
         self.layout = g.get("layout", "uniform").lower()
-        self.mat = mo.get(bb["material"]) or get_material(bb["material"])
+        from . import registry
+        self.process = registry.process(design.get("process"))
+        self.mat = self.process.apply(mo.get(bb["material"]) or get_material(bb["material"]))
         self.shape, self.H, self.W, self.inner = _backbone_shape(bb)
         self.r_t = float(td["offset"])
         self.hole_d = float(td.get("hole_diameter", 1.2))
@@ -65,7 +67,7 @@ class TDCRModel:
         self.disk_mat = None
         if self.layout == "disks":
             dk = design["disks"]
-            self.disk_mat = mo.get(dk["material"]) or get_material(dk["material"])
+            self.disk_mat = self.process.apply(mo.get(dk["material"]) or get_material(dk["material"]))
         self._sections = {}
         self.rod = self._build(ds_max)
         self._check_printability()

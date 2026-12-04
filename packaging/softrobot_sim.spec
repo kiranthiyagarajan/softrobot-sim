@@ -29,10 +29,12 @@ datas = [
     (str(root / "test_data"), "test_data"),
     (str(root / "designs"), "designs"),
     (str(root / "LICENSE"), "."),
+    (str(root / "examples" / "packs"), "examples/packs"),
 ] + examples
 
 hidden = ["softrobot_sim.webapp", "softrobot_sim.cli_simulate", "softrobot_sim.cli_calibrate",
           "softrobot_sim.cli_design", "softrobot_sim.slicer_hook", "softrobot_sim.desktop",
+          "softrobot_sim.cli_packs", "softrobot_sim.packs", "softrobot_sim.registry",
           "matplotlib.backends.backend_agg", "webview"]
 excludes = ["tkinter", "IPython", "pytest", "PyQt5", "PyQt6", "PySide2"]
 if WIN:
