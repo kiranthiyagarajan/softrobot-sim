@@ -192,6 +192,11 @@ textarea { font: 12px/1.45 var(--mono); resize: vertical; width: 100%; user-sele
   background: radial-gradient(ellipse at 50% 30%, #4a4a4a 0%, #393939 45%, #262626 100%);
 }
 #viewport canvas { display: block; }
+#viewport .no-gl {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 420px;
+  padding: 14px 18px; border: 1px solid var(--border); border-radius: 6px; background: rgba(0, 0, 0, .45);
+  color: #ddd; text-align: center; line-height: 1.45; pointer-events: none;
+}
 .vp-toolbar {
   position: absolute; top: 8px; left: 8px; display: flex; gap: 2px; padding: 3px;
   background: rgba(38,38,38,.92); border: 1px solid var(--border); border-radius: 4px;

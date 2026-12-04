@@ -117,7 +117,20 @@ function toast(msg, info = false) {
 const V = {};
 function initViewport() {
   const el = $("#viewport");
-  V.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  try {
+    V.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch (e) {
+    // No WebGL (old graphics driver, remote desktop, VM without a GPU): everything except the 3-D
+    // view still works, so keep going with a renderer that draws nothing.
+    console.warn("3-D view unavailable:", e);
+    V.noGL = true;
+    V.renderer = { domElement: document.createElement("canvas"), setPixelRatio() {}, setSize() {}, render() {} };
+    const note = document.createElement("div");
+    note.className = "no-gl";
+    note.textContent = "3-D view unavailable: this computer's graphics (WebGL) could not be started. " +
+      "Simulation, plots and reports still work.";
+    el.appendChild(note);
+  }
   V.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   el.prepend(V.renderer.domElement);
   V.scene = new THREE.Scene();
@@ -1719,12 +1732,14 @@ function drawStudyChart() {
 
 // ====================================================================== boot
 async function boot() {
-  initChrome();
-  initViewport();
-  initCharts();
-  initStudyChart();
-  initTestData();
-  updateLegend();
+  // one broken part must not stop the rest (file list, inbox polling ...): report it and carry on
+  for (const step of [initChrome, initViewport, initCharts, initStudyChart, initTestData, updateLegend]) {
+    try { step(); } catch (e) {
+      console.error(e);
+      fetch("/api/clientlog", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ msg: `${step.name}: ${e && (e.stack || e)}`.slice(0, 500) }) }).catch(() => {});
+    }
+  }
   logLine("SoftRobot Sim ready. Pick a file in the Resource Browser (Help → Getting started).");
   await Promise.all([loadFiles(), loadMaterials()]);
   try {
