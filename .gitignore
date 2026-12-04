@@ -29,3 +29,5 @@ dist/
 build/
 *.spec.bak
 slicer_hook.log
+app.log
+webview/

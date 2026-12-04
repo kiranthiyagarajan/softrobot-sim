@@ -60,9 +60,10 @@ Pick one:
 | **pip** (Python 3.11+) | `pip install softrobot-sim` (from PyPI once a release is published), or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` |
 | **source** (Python 3.11+) | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then `pip install -r requirements.txt` | `python app.py` |
 
-Your browser opens `http://localhost:8765` (the UI loads three.js and Chart.js from a CDN, so it needs
-an internet connection). Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto
-the left panel. With the exe or pip, your results, uploads and calibrated materials are kept in
+The app opens in its own desktop window and works offline. **Help → Add to desktop & Start menu**
+(or `python -m softrobot_sim shortcut`) adds a shortcut, so after that you start it like any other
+program. Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto the left panel.
+`--browser` opens it in your web browser instead. With the exe or pip, your results, uploads and calibrated materials are kept in
 `%LOCALAPPDATA%\SoftRobotSim` (`~/.local/share/SoftRobotSim` on Linux/macOS).
 
 Command line (source checkout shown; the installed commands are `softrobot-simulate`,
@@ -124,7 +125,7 @@ measured failures (none are published for printed TDCRs), so calibrate them with
 ## Repository layout
 
 ```
-app.py                desktop-style UI (python app.py); front end in ui/
+app.py                the desktop app (python app.py); front end in ui/, bundled libraries in ui/vendor/
 simulate.py           run a file or design from the command line
 design_opt.py         inverse design
 calibrate.py          fit materials to test-print data

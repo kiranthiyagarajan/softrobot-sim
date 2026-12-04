@@ -10,7 +10,7 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "kiranthiyagarajan" }]
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "Pillow>=9.0"]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "Pillow>=9.0", "pywebview>=5.0"]
 keywords = ["soft robotics", "continuum robot", "TDCR", "TPU", "3D printing", "Cosserat rod", "FDM", "simulation"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -27,8 +27,11 @@ step = ["gmsh"]
 Homepage = "https://github.com/kiranthiyagarajan/softrobot-sim"
 Documentation = "https://github.com/kiranthiyagarajan/softrobot-sim/blob/main/docs/USER_GUIDE.md"
 
-[project.scripts]
+[project.gui-scripts]
 softrobot-sim = "softrobot_sim.webapp:main"
+
+[project.scripts]
+softrobot-sim-console = "softrobot_sim.webapp:main"
 softrobot-simulate = "softrobot_sim.cli_simulate:main"
 softrobot-calibrate = "softrobot_sim.cli_calibrate:main"
 softrobot-design = "softrobot_sim.cli_design:main"
@@ -64,7 +67,8 @@ packages = [
 "softrobot_sim._res.examples" = "examples"
 
 [tool.setuptools.package-data]
-"softrobot_sim._res.ui" = ["*.html", "*.js", "*.css", "*.svg", "*.png", "*.ico"]
+"softrobot_sim._res.ui" = ["*.html", "*.js", "*.css", "*.svg", "*.png", "*.ico", "vendor/*.js", "vendor/*.css",
+                           "vendor/*.md", "vendor/fonts/*.woff2"]
 "softrobot_sim._res.data" = ["materials.toml"]
 "softrobot_sim._res.docs" = ["*.md", "img/*"]
 "softrobot_sim._res.validation" = ["*.json", "*.py", "coli/*", "gallup/*"]

@@ -61,9 +61,13 @@ jobs:
       - run: pip install -r requirements.txt pyinstaller
       - run: python -m PyInstaller --noconfirm --clean packaging/softrobot_sim.spec
       - name: Smoke test
+        shell: pwsh
         run: |
-          dist\SoftRobotSim.exe paths
-          dist\SoftRobotSim.exe simulate designs\tdcr_notched_tpu95.toml --steps 4 --quiet --out build\smoke
+          # windowed exe: wait for it explicitly and check its exit code and output
+          $p = Start-Process dist\SoftRobotSim.exe -Wait -PassThru -NoNewWindow `
+               -ArgumentList "simulate", "designs\tdcr_notched_tpu95.toml", "--steps", "4", "--quiet", "--out", "build\smoke"
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          if (-not (Get-ChildItem build\smoke -Recurse -Filter *.md)) { throw "no report written" }
       - uses: actions/upload-artifact@v4
         with:
           name: SoftRobotSim-windows

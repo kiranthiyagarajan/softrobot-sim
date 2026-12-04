@@ -1,11 +1,12 @@
 """
 SoftRobot Sim command dispatcher: python -m softrobot_sim <command> [...]  (also SoftRobotSim.exe <command>)
 
-  app        desktop-style UI in the browser (default when no command is given)
+  app        the desktop app window (default when no command is given; --browser for the web browser)
   simulate   load sweep + report for one file or design
   calibrate  fit materials to test-print data
   design     inverse design (geometry or print settings for a target behaviour)
   hook       slicer post-processing hook (send each sliced file to the app)
+  shortcut   add SoftRobot Sim to the Windows desktop and Start menu (--remove to take it away)
   paths      show where resources and the writable workspace are
 
 Run "<command> -h" for its options.
@@ -20,6 +21,7 @@ COMMANDS = {
     "calibrate": ("softrobot_sim.cli_calibrate", "main"),
     "design": ("softrobot_sim.cli_design", "main"),
     "hook": ("softrobot_sim.slicer_hook", "main"),
+    "shortcut": ("softrobot_sim.desktop", "main"),
 }
 
 

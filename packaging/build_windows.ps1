@@ -10,7 +10,8 @@ python -m pip install -r requirements.txt pyinstaller
 python -m PyInstaller --noconfirm --clean packaging\softrobot_sim.spec
 
 Write-Host "`nSmoke test..."
-& dist\SoftRobotSim.exe paths
-& dist\SoftRobotSim.exe simulate designs\tdcr_notched_tpu95.toml --steps 4 --quiet --out build\smoke
-if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
-Write-Host "`nBuilt dist\SoftRobotSim.exe"
+# the exe is a windowed program, so wait for it explicitly
+$p = Start-Process dist\SoftRobotSim.exe -Wait -PassThru -NoNewWindow `
+     -ArgumentList "simulate", "designs\tdcr_notched_tpu95.toml", "--steps", "4", "--quiet", "--out", "build\smoke"
+if ($p.ExitCode -ne 0 -or -not (Get-ChildItem build\smoke -Recurse -Filter *.md)) { throw "smoke test failed" }
+Write-Host "`nBuilt dist\SoftRobotSim.exe  (double-click it, or run: dist\SoftRobotSim.exe shortcut)"

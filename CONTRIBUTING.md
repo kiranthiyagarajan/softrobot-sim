@@ -13,7 +13,10 @@ python -m pip install pyelastica      # optional, only for validation C
 python app.py
 ```
 
-There is no build step. Edit `ui/*.js|css|html` and reload the browser. Restart `app.py` after Python
+There is no build step. Edit `ui/*.js|css|html` and reload (`python app.py --browser` is easiest while
+developing the UI: reload with F5; the app window has developer tools with `--debug`). Keep third-party
+files in `ui/vendor/` (no CDN links, so the app stays offline-capable) and list them in
+`ui/vendor/LICENSES.md`. Restart `app.py` after Python
 changes. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: it maps the pipeline to the modules.
 
 ## Before opening a pull request

@@ -29,9 +29,9 @@ Three ways, same program:
 
 | | Install | Start | Command line |
 |---|---|---|---|
-| Windows exe | download `SoftRobotSim.exe` from the GitHub Releases page | double-click | `SoftRobotSim.exe simulate …`, `… design …`, `… calibrate …`, `… hook …` |
+| Windows exe | download `SoftRobotSim.exe` from the GitHub Releases page | double-click (or the desktop / Start-menu shortcut) | `SoftRobotSim.exe simulate …`, `… design …`, `… calibrate …`, `… hook …` |
 | pip | `pip install softrobot-sim` (once published on PyPI) or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` | `softrobot-simulate`, `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook` |
-| source | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, `cd softrobot-sim`, `python -m pip install -r requirements.txt` | `python app.py` | `python simulate.py`, `design_opt.py`, `calibrate.py`, `tools/slicer_postprocess.py` |
+| source | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, `cd softrobot-sim`, `python -m pip install -r requirements.txt` | `python app.py`, or the desktop / Start-menu shortcut | `python simulate.py`, `design_opt.py`, `calibrate.py`, `tools/slicer_postprocess.py` |
 
 pip and source need Python **3.11 or newer**. `python -m softrobot_sim <command>` also works.
 
@@ -50,10 +50,22 @@ them to a GitHub release and publishes the wheel to PyPI. PyPI publishing needs 
 "trusted publisher" entry on pypi.org (project `softrobot-sim`, this repository, workflow `build.yml`,
 environment `pypi`).
 
-The app opens `http://localhost:8765` in your browser. Use `python app.py --no-browser` to skip
-opening it, or `--port 9000` to use another port. Stop the app with `Ctrl+C` in the terminal.
-The page loads Three.js, Chart.js and the Roboto font from public CDNs, so the browser needs internet
-access the first time.
+**It is a desktop app.** It opens in its own window (with its own taskbar icon); close the window to
+quit. No internet connection is needed: Three.js, Chart.js and the fonts are bundled in `ui/vendor/`.
+The window uses the Edge WebView2 runtime that is part of Windows 10 and 11 (WebKit on macOS, GTK or
+Qt on Linux) through the `pywebview` package.
+
+**Shortcuts.** *Help → Add to desktop & Start menu*, or `python -m softrobot_sim shortcut`
+(`SoftRobotSim.exe shortcut`), adds a "SoftRobot Sim" shortcut to the desktop and the Start menu. It
+starts the app without a console window. `… shortcut --remove` takes them away again. With a source
+checkout the shortcut points at this checkout and the Python that created it, so run it again if you
+move the folder or change Python.
+
+**Options.** `--browser` opens the app in your web browser instead of a window (`http://localhost:8765`),
+`--no-browser` runs only the local server, `--port 9000` uses another port. If the app is already
+running, starting it again with `--open FILE` hands the file to the open window. Without a console
+(shortcut, exe), messages go to `app.log` in the workspace. Inside, the app is still a small local
+server on 127.0.0.1 (never reachable from other computers), so the slicer hook and `--watch` can reach it.
 
 ## 2. Choosing an input file
 
@@ -379,7 +391,8 @@ Run any script with `--help` for all options.
 | Gaps never close | The gap must be a recess open to one side. Check the Entity Tree shows notches or disks, and try a smaller `slice_thickness`. |
 | Unexpected materials | Check `[materials]`: extruder numbers follow the slicer's filament slots. |
 | Loading a big sliced file is slow | It is voxelised once per session. Use `voxel = 0.25` under `[part]` for faster, coarser loading. |
-| The page is blank | The browser needs internet access the first time to load Three.js and Chart.js from their CDNs. |
+| The window does not open / is blank | Run `python app.py --browser` to check the app itself. The window needs the Microsoft Edge WebView2 Runtime (built into Windows 10/11; installable from Microsoft) and `pip install pywebview`. Without pywebview the app falls back to the browser. See `app.log` in the workspace. |
+| The shortcut does nothing | It runs `pythonw.exe -m softrobot_sim app` in the checkout folder. If you moved the folder or changed Python, recreate it (*Help → Add to desktop & Start menu*). |
 | The slicer hook does nothing | Check `slicer_hook.log` in the workspace (`softrobot-sim paths`). Is the app running, or was `--launch` given? Does the command use the right python.exe? |
 | 3-D robot only bends one way | Each segment needs ≥ 3 tendons for every direction (2 = planar pair). Notched layouts open in one plane only; use `uniform` or `disks`. |
 | Inverse design finds nothing feasible | Relax a target (higher max force, lower safety factor), or widen the search by editing the design first. The result table shows what each candidate falls short on. |

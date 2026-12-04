@@ -1,7 +1,8 @@
 # PyInstaller spec: one-file Windows executable  ->  dist/SoftRobotSim.exe
 #   pyinstaller --noconfirm --clean packaging/softrobot_sim.spec      (see packaging/build_windows.ps1)
 #
-# Double-click the exe to start the app in the browser. It also runs the other commands:
+# Double-click the exe to open the app window. `SoftRobotSim.exe shortcut` adds it to the desktop and
+# Start menu. It also runs the other commands from a terminal:
 #   SoftRobotSim.exe simulate designs/tdcr_notched_tpu95.toml
 #   SoftRobotSim.exe design designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15
 #   SoftRobotSim.exe hook <gcode> --launch          (slicer post-processing hook)
@@ -22,7 +23,9 @@ datas = [
 ] + examples
 
 hidden = ["softrobot_sim.webapp", "softrobot_sim.cli_simulate", "softrobot_sim.cli_calibrate",
-          "softrobot_sim.cli_design", "softrobot_sim.slicer_hook", "matplotlib.backends.backend_agg"]
+          "softrobot_sim.cli_design", "softrobot_sim.slicer_hook", "softrobot_sim.desktop",
+          "matplotlib.backends.backend_agg", "webview", "webview.platforms.winforms",
+          "webview.platforms.edgechromium", "clr"]
 
 a = Analysis(
     [str(root / "packaging" / "exe_entry.py")],
@@ -40,7 +43,8 @@ exe = EXE(
     a.datas,
     [],
     name="SoftRobotSim",
-    console=True,            # the console window shows the log; close it to stop the app
+    console=False,           # a windowed app; run from a terminal, it prints to that terminal
+    icon=str(root / "ui" / "icon.ico"),
     upx=False,
     runtime_tmpdir=None,
 )

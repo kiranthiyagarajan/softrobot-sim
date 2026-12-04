@@ -1,8 +1,9 @@
 """
-SoftRobot Sim - desktop-style UI in your browser.
+SoftRobot Sim - desktop app (native window; falls back to the browser if pywebview is missing).
 
-    python app.py                 # opens http://localhost:8765
-    python app.py --port 9000 --no-browser
+    python app.py                 # opens the app window
+    python app.py --browser       # use your web browser instead (http://localhost:8765)
+    python app.py --port 9000 --no-browser       # server only
     python app.py --open examples/files/tdcr_tpu95.gcode.3mf     # load (and simulate) a file at start
     python app.py --watch "C:/Users/me/Documents/sliced"         # simulate every file sliced into a folder
 
@@ -13,8 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
+import socket
 import sys
 import threading
+import urllib.request
 import webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
@@ -149,6 +153,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.report())
             if p == "/api/export_stl":
                 return self._json(SESSION.export_stl())
+            if p == "/api/shortcut":
+                from softrobot_sim import desktop
+                return self._json({"created": desktop.create_shortcuts()})
         except Exception as e:  # noqa
             return self._err(e)
         self.send_error(404)
@@ -181,14 +188,84 @@ def watch_folder(folder, interval=1.5):
             print(f"watch: {e}")
 
 
+class Server(ThreadingHTTPServer):
+    """On Windows, SO_REUSEADDR lets a second program bind a port that is already in use, so a second
+    copy of the app would silently share port 8765 with the first. Bind exclusively instead."""
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def _our_app_at(port):
+    """True if SoftRobot Sim is already serving on `port`."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            return "inbox" in json.loads(r.read().decode("utf-8") or "{}")
+    except Exception:  # noqa
+        return False
+
+
+def _quiet_console():
+    """Under pythonw / the windowed exe there is no console: keep a log file instead."""
+    if sys.stdout is None or sys.stderr is None:
+        try:
+            paths.WORK.mkdir(parents=True, exist_ok=True)
+            log = open(paths.WORK / "app.log", "a", encoding="utf-8", buffering=1)
+            sys.stdout = sys.stdout or log
+            sys.stderr = sys.stderr or log
+        except Exception:  # noqa
+            pass
+
+
 def main(argv=None):
+    _quiet_console()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--browser", action="store_true", help="open in the web browser instead of the app window")
+    ap.add_argument("--no-browser", action="store_true", help="run the server only (no window)")
     ap.add_argument("--open", help="file to load and simulate when the UI opens")
     ap.add_argument("--watch", help="folder to watch for newly sliced files")
+    ap.add_argument("--debug", action="store_true", help="app window with developer tools")
     a = ap.parse_args(argv)
+    from softrobot_sim import desktop
+    use_window = not a.browser and not a.no_browser
+    if use_window and not desktop.available():
+        print("pywebview is not installed (pip install pywebview): opening in the browser instead.")
+        use_window = False
+
+    try:
+        if _our_app_at(a.port):                       # already running: reuse it
+            raise OSError("in use")
+        srv = Server((a.host, a.port), Handler)
+    except OSError:
+        if _our_app_at(a.port):                       # already running: reuse it
+            url = f"http://localhost:{a.port}/"
+            if a.open:
+                f = Path(a.open).resolve()
+                try:
+                    from softrobot_sim.slicer_hook import _post_json
+                    target = str(f)
+                    if not any(r in f.parents for r in paths.ROOTS):    # outside: copy into uploads first
+                        target = SESSION.import_file(f, source="command line")["path"]
+                    _post_json(url + "api/inbox", {"path": target, "source": "command line"})
+                except Exception as e:  # noqa
+                    print(f"could not send {f.name} to the running app: {e}")
+            print(f"SoftRobot Sim is already running at {url}")
+            if use_window:
+                desktop.open_window(url, debug=a.debug)
+            elif not a.no_browser:
+                webbrowser.open(url)
+            return 0
+        srv = Server((a.host, 0), Handler)            # port taken by something else
+        print(f"Port {a.port} is in use; using port {srv.server_address[1]} "
+              f"(the slicer hook needs --url http://127.0.0.1:{srv.server_address[1]})")
+    port = srv.server_address[1]
+
     if a.open:
         f = Path(a.open).resolve()
         if any(r in f.parents for r in paths.ROOTS):
@@ -200,8 +277,16 @@ def main(argv=None):
             ap.error(f"--watch: not a folder: {a.watch}")
         threading.Thread(target=watch_folder, args=(a.watch,), daemon=True).start()
         print(f"Watching {a.watch} for sliced files")
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    url = f"http://localhost:{a.port}/"
+
+    url = f"http://localhost:{port}/"
+    if use_window:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        print(f"SoftRobot Sim running at {url} (close the window to quit)")
+        try:
+            desktop.open_window(url, debug=a.debug)
+        finally:
+            srv.shutdown()
+        return 0
     print(f"SoftRobot Sim running at {url}  (Ctrl+C to stop)")
     if not a.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()

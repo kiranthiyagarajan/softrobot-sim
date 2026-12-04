@@ -1308,6 +1308,13 @@ function doAction(a) {
     case "design": showDesign(); break;
     case "keys": openModal("Keyboard & mouse", KEYS_HTML); break;
     case "docs": window.open("/docs/USER_GUIDE.md", "_blank"); break;
+    case "shortcut": (async () => {
+      try {
+        const r = await api("/api/shortcut", {});
+        toast(r.created.length ? "Added SoftRobot Sim to the desktop and Start menu" : "No shortcuts created", true);
+        r.created.forEach(p => logLine(`Shortcut: ${p}`));
+      } catch (e) { toast(e.message); }
+    })(); break;
     case "about": openModal("About SoftRobot Sim", ABOUT_HTML); break;
     case "help":
       openModal("Getting started", $("#vpEmpty .welcome").outerHTML); wireWelcome($("#modalBody"));

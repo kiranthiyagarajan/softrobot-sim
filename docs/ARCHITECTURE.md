@@ -150,8 +150,14 @@ A planar, extensible Kirchhoff (Cosserat) rod:
 
 ## Desktop UI
 
-`app.py` is a `ThreadingHTTPServer` on port 8765 that serves `ui/` (static HTML, CSS and JS, with
-Three.js r128 and Chart.js from CDNs) and a JSON API backed by `softrobot_sim/server_api.py:Session`.
+`softrobot_sim/webapp.py` (`app.py`) is a `ThreadingHTTPServer` on 127.0.0.1:8765 that serves `ui/`
+(static HTML, CSS and JS; Three.js r128, Chart.js 4.4.0 and the Roboto fonts are bundled in `ui/vendor/`,
+see its `LICENSES.md`) and a JSON API backed by `softrobot_sim/server_api.py:Session`.
+`softrobot_sim/desktop.py` shows that page in a native window (pywebview → Edge WebView2 on Windows),
+running the server on a background thread; closing the window shuts it down. On Windows the port is
+bound exclusively (`SO_EXCLUSIVEADDRUSE`), and a second launch hands `--open` files to the running app
+through `/api/inbox` instead of starting another server. `desktop.py` also writes the Windows
+shortcuts (`pythonw.exe -m softrobot_sim app`, or the exe).
 Long tasks run as a single background `Job`; the front end polls `/api/job` for log lines and progress.
 
 | Method | Endpoint | Purpose |
