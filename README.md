@@ -44,6 +44,10 @@ simulates the part **as printed**.
   utilisation maps, stress concentrations (Kt from the measured profile) and the governing limit.
 - **Calibration from test prints:** bend tests (stiffness and friction), tensile coupons (XY/Z),
   observed failures, bond coupons, creep hold tests and cycles to failure.
+- **Tendon editor:** click the cross-section to place tendons (they follow the holes of a sliced part),
+  drag where each segment is tied off, set forces and friction in a dialog. Multi-segment robots,
+  from sliced files too, are simulated in 3-D. The same `[[tendon]]` tables can be written by hand.
+- **Designs without CAD:** File → New design, then every value in a form (Settings tab).
 - **Material packs:** share calibrated materials, bonds and manufacturing processes as one checked TOML
   file (File → Import / Export material pack, or `softrobot-sim packs`). Printed (`fdm`) and moulded
   (`cast`, isotropic) parts are both supported; an example cast-silicone pack is included.

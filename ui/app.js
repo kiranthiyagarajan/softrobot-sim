@@ -998,6 +998,12 @@ function applyModel(info) {
   S.model = info; S.sweep = null; S.frames = []; S.step = 0; S.lastInt = -1; S.sel = null; S.selRegion = null; S.section = null; S.along = null; S.calib = null;
   $("#modelChip").innerHTML = `<b>${esc(info.name)}</b> · ${info.is3d ? `3-D, ${info.segments3d.length} segment${info.segments3d.length > 1 ? "s" : ""}` : (info.type_info ? info.type_info.short : info.type)}${info.process && info.process.key !== "fdm" ? " · " + esc(info.process.label) : ""} · ${fmt(info.length, 1)} mm`;
   $("#ctl3d").classList.toggle("hidden", !info.is3d);
+  if (info.design) info.design_orig = JSON.parse(JSON.stringify(info.design));
+  if (info.is3d && info.dir_axes) {
+    const t = `Bending direction around the robot axis: 0° = +${info.dir_axes[0]}, 90° = +${info.dir_axes[1]}` +
+      (info.kind === "part" ? " (the part's slice plane, as in the tendon editor)" : "");
+    $("#dir3d").title = t; const lb = $('label[for="dir3d"]'); if (lb) lb.title = t;
+  }
   if (info.is3d) {
     $("#seg3d").innerHTML = `<option value="">all</option>` + info.segments3d.map((sg, j) => `<option value="${j}">${j + 1} (${fmt(sg.length, 0)} mm)</option>`).join("");
     $("#pl3d").value = 0;
@@ -1098,8 +1104,14 @@ function renderSettings() {
   const m = S.model, el = $("#settings");
   if (!m) { el.innerHTML = `<div class="empty-note">No model.</div>`; return; }
   let h = "";
-  if (m.kind === "part" && m.settings && m.settings.part) {
+  const isPart = m.kind === "part" && m.settings && m.settings.part;
+  if (m.type === "tdcr")
+    h += `<div class="sbtns" style="margin:0 0 8px"><button class="btn" data-act-link="tendons">Tendon editor…</button>
+      <span class="muted" style="font-size:11px">${m.is3d ? `${m.tendons3d.length} tendon(s), ${m.segments3d.length} segment(s)` : "where the tendons run and are tied off"}</span></div>`;
+  if (m.design) h += designFormHtml(m);
+  if (isPart) {
     const st = m.settings, typ = st.part.type;
+    if (m.design) h += `<div class="muted" style="font-size:11px;margin:10px 0 4px">Simulation settings ([simulation.*] in the design file):</div>`;
     h += `<div class="sform">`;
     for (const [sec, title, fields, only] of SPEC) {
       if (only && only !== typ) continue;
@@ -1122,12 +1134,15 @@ function renderSettings() {
         }
       }
     }
-    h += `</div><div class="sbtns"><button class="btn primary" id="cfgApply">Apply &amp; re-simulate</button><button class="btn" id="cfgRevert">Revert</button></div>
-      <div class="muted" style="font-size:11px">Saved to <span style="font-family:var(--mono)">${esc(m.config_path)}</span></div>`;
-  } else {
-    h += `<div class="muted" style="font-size:12px;margin-bottom:6px">Parametric design file — edit the TOML directly (geometry, notches/disks, materials, loads).</div>`;
+    h += `</div>`;
   }
-  h += `<div class="comp${S.compOpen.raw || m.kind !== "part" ? "" : " closed"}" data-comp="raw" style="margin-top:10px;border:1px solid var(--border)"><div class="comp-h"><span class="caret">${S.compOpen.raw || m.kind !== "part" ? "▼" : "▶"}</span>Raw TOML<span class="badge">${esc((m.config_path || "").split("/").pop())}</span></div>
+  if (isPart || m.design)
+    h += `<div class="sbtns"><button class="btn primary" id="cfgApply">Apply &amp; re-simulate</button><button class="btn" id="cfgRevert">Revert</button></div>
+      <div class="muted" style="font-size:11px">Saved to <span style="font-family:var(--mono)">${esc(m.config_path)}</span> (also editable as text below)</div>`;
+  else
+    h += `<div class="muted" style="font-size:12px;margin-bottom:6px">Edit the TOML below.</div>`;
+  const rawOpen = S.compOpen.raw || !(isPart || m.design);
+  h += `<div class="comp${rawOpen ? "" : " closed"}" data-comp="raw" style="margin-top:10px;border:1px solid var(--border)"><div class="comp-h"><span class="caret">${rawOpen ? "▼" : "▶"}</span>Raw TOML<span class="badge">${esc((m.config_path || "").split("/").pop())}</span></div>
     <div class="comp-b"><textarea id="rawToml" rows="22" spellcheck="false">${esc(m.config_text || "")}</textarea>
     <div class="sbtns"><button class="btn primary" id="rawSave">Save &amp; reload</button></div></div></div>`;
   el.innerHTML = h;
@@ -1136,10 +1151,12 @@ function renderSettings() {
   $("#rawSave").onclick = async () => {
     try { await api("/api/config", { text: $("#rawToml").value }); logLine(`Saved ${m.config_path}`); await loadModel(m.path); } catch (e) { toast(e.message); }
   };
+  $$("[data-act-link]", el).forEach(a => a.onclick = e => { e.preventDefault(); doAction(a.dataset.actLink); });
+  if (m.design) wireDesignForm(m, renderSettings);
   if ($("#cfgApply")) {
-    $("#cfgRevert").onclick = renderSettings;
+    $("#cfgRevert").onclick = () => { if (m.design) m.design = JSON.parse(JSON.stringify(m.design_orig || m.design)); renderSettings(); };
     $("#cfgApply").onclick = async () => {
-      const patch = {};
+      const patch = m.design ? designPatch({ design: m.design_orig || m.design }) : {};
       $$("[id^=cfg__]", el).forEach(i => {
         const [, sec, k] = i.id.split("__");
         const spec = (SPEC.find(s => s[0] === sec) || [0, 0, []])[2].find(f => f[0] === k);
@@ -1327,6 +1344,8 @@ function doAction(a) {
     case "pack-import": $("#packInput").click(); break;
     case "pack-export": showPackExport(); break;
     case "packs": showPacks(); break;
+    case "tendons": showTendonEditor(); break;
+    case "new-design": showNewDesign(); break;
     case "validation": showValidation(); break;
     case "creep": showCreep(); break;
     case "workspace": showWorkspace(); break;
@@ -1461,6 +1480,7 @@ function showDesign() {
   };
 }
 function openModal(title, html) {
+  $("#modal .modal").classList.remove("wide");
   $("#modalTitle").textContent = title; $("#modalBody").innerHTML = html; $("#modal").classList.add("on");
   $$("[data-act-link]", $("#modalBody")).forEach(a => a.onclick = e => { e.preventDefault(); doAction(a.dataset.actLink); });
 }

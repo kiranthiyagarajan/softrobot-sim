@@ -123,6 +123,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.materials())
             if p == "/api/types":
                 return self._json(SESSION.types())
+            if p == "/api/tendons":
+                return self._json(SESSION.tendon_editor(q.get("s")))
+            if p == "/api/templates":
+                return self._json(SESSION.templates())
             if p == "/api/study":
                 return self._json(SESSION.study_info())
             if p == "/api/ping":
@@ -190,6 +194,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if p == "/api/config":
                 return self._json(SESSION.save_config(d.get("text"), d.get("patch")))
+            if p == "/api/tendons":
+                return self._json(SESSION.save_tendons(d))
+            if p == "/api/new_design":
+                return self._json(SESSION.new_design(d))
             if p.startswith("/api/calibrate/"):
                 return self._json(SESSION.calibrate(p.rsplit("/", 1)[1], d))
             if p == "/api/study/run":

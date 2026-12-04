@@ -374,8 +374,8 @@ class Session:
             job.progress = 0.6
             cfg = merge_cfg(user_cfg)
             print("Building cross-sections and rod model ...")
-            model = PartModel(vm, cfg)
-            study = PartStudy(model)
+            from .part3d import build_part_models
+            model, study = build_part_models(PartModel(vm, cfg))
             kind = "part"
         with self.lock:
             self.path, self.kind, self.model, self.study, self.cfg = rel(p), kind, model, study, cfg
@@ -403,7 +403,7 @@ class Session:
 
     @property
     def is3d(self):
-        return self.kind == "tdcr3d"
+        return bool(getattr(self.model, "is3d", False))
 
     def _view(self, step_index):
         """Planar-equivalent view of a 3-D step (sections rotated to the local bending axis)."""
@@ -510,6 +510,22 @@ class Session:
                                        max_force=sg["max_force"]) for sg in m.segments]
             info["payload_default"] = float(self.cfg.get("loads", {}).get("payload_g", 0.0))
             info["samples_default"] = int(self.cfg.get("workspace", {}).get("samples", 150))
+        if self.is3d:
+            info["dir_axes"] = list(m.uv_names) if self.kind == "part" else ["y", "z"]
+            paths3 = []
+            for t in m.tendons:                      # hole-following tendons: path for drawing (rod frame)
+                if t.path is not None:
+                    idx = np.linspace(0, len(t.path) - 1, min(60, len(t.path))).astype(int)
+                    paths3.append([[float(rod.elements[i].s0), float(t.path[i, 0]), float(t.path[i, 1])] for i in idx])
+                else:
+                    paths3.append(None)
+            for d3, pth, t in zip(info["tendons3d"], paths3, m.tendons):
+                d3["path"] = pth
+                d3["name"] = t.name
+        if self.kind != "part":
+            info["design"] = self.cfg
+        elif self._voxel_design():
+            info["design"] = load_toml(self.cfg_path) if self.cfg_path and Path(self.cfg_path).exists() else {}
         info["design_search"] = "geometry" if (self.kind == "parametric_tdcr") else (
             "print" if self.kind == "part" else None)
         from . import registry
@@ -746,6 +762,16 @@ class Session:
                       "load": st.load})
 
     # ------------------------------------------------------------ settings
+    def _voxel_design(self):
+        """A design file analysed through the part pipeline (pneumatic / model = "voxel"): its part
+        settings live under [simulation.*]."""
+        return self.kind == "part" and self.path is not None and str(self.path).lower().endswith(".toml")
+
+    def _sec(self, sec):
+        if self._voxel_design() and sec in ("part", "materials", "tendons", "pneumatic", "loads", "tendon"):
+            return "simulation." + sec
+        return sec
+
     def save_config(self, text=None, patch=None):
         if self.cfg_path is None:
             raise RuntimeError("no model open")
@@ -754,11 +780,179 @@ class Session:
             text = p.read_text(encoding="utf-8") if p.exists() else ""
             for sec, kv in (patch or {}).items():
                 for k, v in kv.items():
-                    text = patch_toml_text(text, sec, k, v)
+                    text = patch_toml_text(text, self._sec(sec), k, v)
         import tomllib
         tomllib.loads(text)                     # validate before writing
         p.write_text(text, encoding="utf-8")
         return {"saved": rel(p)}
+
+    # ------------------------------------------------------------ new design from a template
+    @staticmethod
+    def _template_files():
+        """Bundled example designs (and any in the workspace's designs folder), by file name."""
+        seen = {}
+        for d in [paths.RES / "designs", *DESIGN_DIRS]:
+            if d.is_dir():
+                for f in sorted(d.glob("*.toml")):
+                    seen.setdefault(f.name, f)
+        return list(seen.values())
+
+    def templates(self):
+        out = []
+        for f in self._template_files():
+            try:
+                txt = f.read_text(encoding="utf-8")
+                data = load_toml(f)
+            except Exception:  # noqa
+                continue
+            first = next((ln.lstrip("# ").strip() for ln in txt.splitlines() if ln.startswith("#")), "")
+            out.append({"file": f.name, "title": str(data.get("name") or f.stem), "description": first,
+                        "type": data.get("type", "tdcr")})
+        return {"templates": out}
+
+    def new_design(self, d):
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(d.get("name") or "")).strip("_")[:60]
+        if not name:
+            raise ValueError("give the design a file name (letters, digits, _ and -)")
+        src = next((f for f in self._template_files() if f.name == d.get("template")), None)
+        if src is None:
+            raise ValueError("unknown template")
+        UPLOADS.mkdir(parents=True, exist_ok=True)
+        dst, n = UPLOADS / f"{name}.toml", 2
+        while dst.exists():
+            dst, n = UPLOADS / f"{name}_{n}.toml", n + 1
+        text = src.read_text(encoding="utf-8")
+        text = patch_toml_text(text, "", "name", name.replace("_", " "))
+        dst.write_text(text, encoding="utf-8")
+        return {"path": rel(dst)}
+
+    # ------------------------------------------------------------ tendon editor
+    def _part_model(self):
+        return self.model.pm if (self.kind == "part" and self.is3d) else self.model
+
+    def _design_planar(self):
+        return self.model.planar if self.is3d else self.model
+
+    def tendon_editor(self, s=None):
+        """Everything the tendon editor needs: a cross-section to click on, the detected holes, the
+        current tendons (the automatic ones when none are defined yet) and the defaults."""
+        if self.model is None:
+            raise RuntimeError("open a model first")
+        if self._robot_type() != "tdcr":
+            raise ValueError("Tendons apply to tendon-driven robots; this one is " + self._robot_type())
+        from . import tendons as tdn
+        from .section import Section
+        out = {"is3d": self.is3d, "kind": self.kind, "voxel_design": self._voxel_design()}
+        if self.kind == "part":
+            from .part3d import hole_list
+            pm = self._part_model()
+            holes = hole_list(pm)
+            L = pm.length
+            tc = pm.cfg["tendons"]
+            ns = len(pm.thick)
+            if s is None:                                  # a slice that cuts every hole
+                pres = np.zeros(ns)
+                for h in holes:
+                    pres += h["void"].mask.any(axis=(1, 2))
+                k = int(np.argmax(pres + 1e-3 * np.minimum(np.arange(ns), ns - np.arange(ns)))) if holes else ns // 2
+            else:
+                k = int(np.clip(np.searchsorted(pm.s_edges, float(s)) - 1, 0, ns - 1))
+            tools = sorted(pm.F)
+            maps = [(pm.tool_mat[t], pm.F[t][k]) for t in tools]
+            sec = Section.from_maps("editor", pm.UU - pm.c_uv[0], pm.VV - pm.c_uv[1], pm.cell, maps,
+                                    bin_h=min(float(np.min(pm.du)), pm.dv))
+            boxes = section_boxes(sec, max_boxes=400)
+            mats = [m.name for m in sec.materials]
+            dflt = tdn.defaults_from(tc, tc.get("max_force", 30.0))
+            dflt["knot_diameter"] = float(tc.get("knot_diameter", 2.0))
+            if self.is3d:
+                cur = [t.public() for t in self.model.tendons]
+            else:                                          # the planar model's automatic tendon(s)
+                cur = []
+                for lab, v in (("main", pm.active), ("antagonist", pm.antagonist)):
+                    h = next((h for h in holes if h["void"] is v), None) if v is not None else None
+                    if h is not None:
+                        cur.append({"name": lab, "hole": h["index"], "angle_deg": h["angle"], "radius": h["radius"],
+                                    "u": h["u"], "v": h["v"], "anchor": L if h["s1"] >= L - 1.0 else h["s1"],
+                                    "anchor_tip": h["s1"] >= L - 1.0, **dflt})
+            out.update(axes=list(pm.uv_names), length=L, s_view=float(0.5 * (pm.s_edges[k] + pm.s_edges[k + 1])),
+                       holes=[{kk: vv for kk, vv in h.items() if kk != "void"} for h in holes],
+                       note="Positions are measured from the robot's centre line in the part's slice plane "
+                            f"({pm.uv_names[0]} to the right, {pm.uv_names[1]} up).")
+        else:
+            pl = self._design_planar()
+            L = float(self.model.L) if self.is3d else float(pl.L)
+            td = self.cfg.get("tendons", {})
+            ld = self.cfg.get("loads", {})
+            dflt = tdn.defaults_from(td, ld.get("max_tendon_force", 20.0 if self.is3d else 30.0),
+                                     float(td.get("hole_diameter", 1.2)))
+            els = pl.rod.elements
+            if s is not None:
+                near = [el for el in els if el.s0 <= float(s) <= el.s1] or els[:1]
+                el = near[0]
+            else:                                          # widest section (a disk for disk robots)
+                el = max(els[: max(1, len(els) // 2)], key=lambda e: e.section.area)
+            boxes = section_boxes(el.section, max_boxes=400)
+            mats = [m.name for m in el.section.materials]
+            if self.is3d:
+                cur = [t.public() for t in self.model.tendons]
+            else:
+                r = float(getattr(pl, "r_t", td.get("offset", 0.0)))
+                cur = [{"name": "main", "hole": None, "angle_deg": 0.0, "radius": r, "u": r, "v": 0.0,
+                        "anchor": L, "anchor_tip": True, **dflt}]
+                if pl.antagonist:
+                    cur.append({"name": "antagonist", "hole": None, "angle_deg": 180.0, "radius": r, "u": -r, "v": 0.0,
+                                "anchor": L, "anchor_tip": True, **dflt})
+            out.update(axes=["y", "z"], length=L, s_view=float(0.5 * (el.s0 + el.s1)), holes=[],
+                       segments_table=bool(self.cfg.get("segments")),
+                       note="Positions are measured from the robot's centre line: y is the bending direction "
+                            "of a planar design, z is sideways.")
+        out.update(boxes=boxes, materials=mats, tendons=cur, defaults=dflt,
+                   defined=bool(self.is3d))
+        return clean(out)
+
+    def save_tendons(self, d):
+        """Write the editor's tendons as [[tendon]] tables (and the defaults to [tendons]); an empty list
+        returns a sliced part to the automatic planar tendon."""
+        if self.model is None or self.cfg_path is None:
+            raise RuntimeError("open a model first")
+        import tomllib
+        from . import tendons as tdn
+        items = list(d.get("tendons") or [])
+        dfl_in = dict(d.get("defaults") or {})
+        info = self.tendon_editor()
+        dflt = dict(info["defaults"])
+        for k in dflt:
+            if dfl_in.get(k) not in (None, ""):
+                dflt[k] = float(dfl_in[k])
+        if not items and self.kind != "part":
+            raise ValueError("a design needs at least one tendon")
+        entries = tdn.to_entries(items, dflt)
+        holes = None
+        if self.kind == "part":
+            from .part3d import hole_list
+            holes = hole_list(self._part_model())
+        tdn.parse(entries, float(info["length"]), dflt, holes=holes)      # same checks as the loader
+        p = Path(self.cfg_path)
+        text = p.read_text(encoding="utf-8") if p.exists() else ""
+        if self.kind == "part":
+            sec, maxkey = self._sec("tendons"), (self._sec("tendons"), "max_force")
+        else:
+            sec, maxkey = "tendons", ("loads", "max_tendon_force")
+        text = patch_toml_text(text, maxkey[0], maxkey[1], dflt["max_force"])
+        for k, key in (("friction_mu", "friction_mu"), ("pretension", "pretension"),
+                       ("knot_diameter", "knot_diameter"), ("anchor_thickness", "tip_anchor_thickness")):
+            text = patch_toml_text(text, sec, key, dflt[k])
+        drop = [self._sec("tendon")]
+        if self.kind != "part" and self.cfg.get("segments"):
+            drop.append("segments")                    # equally spaced sets become individual tendons
+            text = patch_toml_text(text, "geometry", "length", float(info["length"]))
+        table = self._sec("tendon")
+        new = tdn.blocks(entries).replace("[[tendon]]", f"[[{table}]]") if entries else ""
+        text = tdn.replace_blocks(text, new, drop=tuple(drop))
+        tomllib.loads(text)
+        p.write_text(text, encoding="utf-8")
+        return {"saved": rel(p), "tendons": len(entries)}
 
     # ------------------------------------------------------------ materials / calibration
     def materials(self):
@@ -1088,8 +1282,8 @@ class Session:
                 w = int(d['wall_loops'])
                 label = f"{plabel(d['pattern'])} {float(d['infill_pct']):g}% · {w} wall{'s' if w != 1 else ''} (virtual)"
             print(f"Building {label or 'as-sliced model'} ...")
-            model = PartModel(vm, self.cfg)
-            study = PartStudy(model)
+            from .part3d import build_part_models
+            model, study = build_part_models(PartModel(vm, self.cfg))
             with self.lock:
                 self.model, self.study, self.sweep, self.sweep_extra = model, study, None, {}
                 self.variant = label

@@ -20,6 +20,7 @@
       <button>File</button>
       <div class="dropdown">
         <button data-act="upload">Open / upload file… <kbd>Ctrl+O</kbd></button>
+        <button data-act="new-design">New design (no CAD)…</button>
         <button data-act="reload">Reload model <kbd>F5</kbd></button>
         <hr>
         <button data-act="report">Write report (Markdown + figures)</button>
@@ -49,6 +50,7 @@
       <button>Simulation</button>
       <div class="dropdown">
         <button data-act="run">Run load sweep <kbd>Ctrl+Enter</kbd></button>
+        <button data-act="tendons">Tendons…</button>
         <button data-act="play">Play / pause <kbd>Space</kbd></button>
         <button data-act="first">First step <kbd>Home</kbd></button>
         <button data-act="limit">Jump to governing limit <kbd>L</kbd></button>
@@ -373,5 +375,6 @@
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/chart.umd.min.js"></script>
 <script src="app.js"></script>
+<script src="editors.js"></script>
 </body>
 </html>

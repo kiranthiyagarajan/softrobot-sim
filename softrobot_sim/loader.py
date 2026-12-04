@@ -103,6 +103,14 @@ steps = 25
 tip_force = [0.0, 0.0] # N, constant global tip force during the sweep
 gravity = false
 base_angle_deg = 90.0  # robot pointing up (90) / horizontal (0) / down (-90)
+
+# Tendons: without [[tendon]] tables the hole farthest from the centre is pulled (planar model).
+# To choose them yourself (several tendons / segments, simulated in 3-D) use Simulation > Tendons...
+# in the app, or add one table per tendon:
+# [[tendon]]
+# hole = 1             # follow detected hole no. 1 (or: angle_deg = 0.0 and radius = 3.0, in mm)
+# anchor = 40.0        # mm from the base where it is tied off (default: the tip / where its hole ends)
+# max_force = 10.0     # N
 '''
 
 
@@ -127,4 +135,6 @@ def build(input_path, config_path=None, overrides=None, verbose=True, write_defa
         user_cfg = load_toml(cfgp)
     cfg = merge_cfg(user_cfg)
     pm = PartModel(vm, cfg, material_overrides=overrides)
-    return "part", pm, PartStudy(pm), cfg
+    from .part3d import build_part_models
+    model, study = build_part_models(pm)        # 3-D tendon model when [[tendon]] tables are given
+    return "part", model, study, cfg

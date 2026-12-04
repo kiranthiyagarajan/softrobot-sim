@@ -2,22 +2,33 @@
 Multi-segment, multi-tendon TDCR in 3-D (rod3d.Rod3D), with antagonistic tendons, workspace and
 payload maps.
 
-Design file (type = "tdcr3d"): the same [geometry] / [backbone] / [disks] / [tendons] / [print]
-tables as a planar TDCR design, plus one [[segments]] table per segment:
+Design file (type = "tdcr3d", or any TDCR design with [[segments]] or [[tendon]] tables): the same
+[geometry] / [backbone] / [disks] / [tendons] / [print] tables as a planar TDCR design, plus either
 
-    [[segments]]
+    [[segments]]        # one per segment, with equally spaced tendons
     length = 80.0       # mm
     tendons = 3         # tendons ending at the end of this segment, equally spaced around the axis
     radius = 8.0        # mm from the axis
     phase_deg = 0.0     # angle of the first tendon (0 = +y, 90 = +z of the base section)
     max_force = 20.0    # N, largest actuation force of this segment
 
-Tendon k of a segment sits at angle phase + 360 k / n and pulling it bends the robot toward that
-angle. Tendons of distal segments run through (and also load) the proximal ones.
+or individual tendons (see tendons.py; this is what the app's tendon editor writes):
+
+    [[tendon]]
+    angle_deg = 0.0     # 0 = +y, 90 = +z of the base section
+    radius = 8.0
+    anchor = 80.0       # mm from the base ("tip" or left out = the free end); or segment = k
+    max_force = 20.0
+
+With only [[tendon]] tables the robot length is [geometry] length. Tendons tied off at the same
+place form a segment. Tendons of distal segments run through (and also load) the proximal ones.
 
 Actuation of a segment = (bending direction psi, force F): the tendon forces are the smallest
-non-negative set whose moment equals that of one tendon with force F at angle psi, plus the
-[tendons] pretension on every tendon (antagonistic co-contraction, which stiffens the robot).
+non-negative set whose moment equals that of one tendon with force F at angle psi, plus each
+tendon's pretension (antagonistic co-contraction, which stiffens the robot).
+
+Multi3D holds everything that does not depend on where the sections come from; Part3DModel
+(part3d.py) uses it for sliced files and meshes.
 """
 from __future__ import annotations
 
@@ -31,6 +42,7 @@ from .failure import MODE_LABEL
 from .rod3d import Rod3D, LoadCase3D, Tendon3D, evaluate_3d, planar_equivalent
 from .section import circle
 from .tdcr import TDCRModel
+from . import tendons as tdn
 
 G_MM = 9.81e-3          # N per gram
 
@@ -56,66 +68,55 @@ class _Sections(TDCRModel):
                     break
 
 
-class TDCR3DModel:
-    def __init__(self, design: dict, material_overrides: dict | None = None):
-        self.d = design
-        segs = design.get("segments")
-        if not segs:
-            raise ValueError("tdcr3d design needs at least one [[segments]] table")
-        td = design.setdefault("tendons", {})
-        self.mu = float(td.get("friction_mu", 0.0))
-        self.pretension = float(td.get("pretension", 0.0))
-        self.segments = []
-        s_end = 0.0
-        holes = []
-        self.tendon_info = []                 # (segment index, angle deg, y, z, s_end)
-        for j, sg in enumerate(segs):
-            Lj = float(sg["length"])
-            s_end += Lj
-            n = int(sg.get("tendons", 3))
-            r = float(sg.get("radius", td.get("offset", 5.0)))
-            ph = float(sg.get("phase_deg", 0.0))
-            angles = [ph + 360.0 * k / n for k in range(n)]
-            ids = []
-            for a in angles:
-                y, z = r * math.cos(math.radians(a)), r * math.sin(math.radians(a))
-                ids.append(len(self.tendon_info))
-                self.tendon_info.append((j, a % 360.0, y, z, s_end))
-                holes.append((y, z))
-            self.segments.append(dict(index=j, length=Lj, s_end=s_end, n=n, radius=r, phase=ph,
-                                      angles=angles, tendon_ids=ids,
-                                      max_force=float(sg.get("max_force", design.get("loads", {}).get("max_tendon_force", 20.0)))))
-        self.L = s_end
-        d2 = dict(design)
-        d2["geometry"] = dict(design.get("geometry", {}), length=self.L)
-        d2["tendons"] = dict(td, offset=self.segments[0]["radius"], antagonist=False)
-        self.planar = _Sections(d2, holes, material_overrides)
-        self.warnings = list(self.planar.warnings)
-        if self.planar.layout == "notched":
-            self.warnings.append("Notched layout: the notches only open in one plane, so bending toward "
-                                 "other directions is much stiffer. Use 'uniform' or 'disks' for 3-D robots.")
+class Multi3D:
+    """Shared actuation, sweeps, assessment and workspace of a multi-tendon 3-D robot.
+
+    A subclass sets: rod (Rod3D), tendons (tendons.TendonDef with y, z [and path] in the rod's
+    section frame), segments (tendons.segments), ctx, warnings, name, L, steps_default,
+    anchor_material and dir_offset (deg: editor-frame angle of the rod's section y axis)."""
+    is3d = True
+    dir_offset = 0.0
+
+    def _finish_tendons(self):
+        """Per-element tendon positions for tendons that follow a hole."""
+        if any(t.path is not None for t in self.tendons):
+            for i, el in enumerate(self.rod.elements):
+                el.meta["tendon_yz"] = [(float(t.path[i, 0]), float(t.path[i, 1])) if t.path is not None
+                                        else (t.y, t.z) for t in self.tendons]
+        self._seg_of = {}
         for sg in self.segments:
-            if sg["n"] < 3 and sg["n"] != 2:
-                self.warnings.append(f"Segment {sg['index'] + 1} has {sg['n']} tendon(s): it can only bend "
-                                     "toward its tendons. Use 2 (antagonistic pair, planar) or >= 3 for 3-D.")
-        self.ctx = self.planar.ctx
-        ds = max(h for _, _, h in self.planar.rod.steps)
-        self.rod = Rod3D(self.planar.rod.elements, float(design.get("geometry", {}).get("base_angle_deg", 90.0)),
-                         ds_max=ds)
-        self.name = design.get("name", "tdcr3d")
+            for i in sg["tendon_ids"]:
+                self._seg_of[i] = sg["index"]
+            # moment directions of the tendons in the rod frame (nnls actuation)
+            sg["rod_angles"] = [math.degrees(math.atan2(self.tendons[i].z, self.tendons[i].y))
+                                for i in sg["tendon_ids"]]
+
+    @property
+    def tendon_info(self):
+        """(segment index, angle deg, y, z, s_end) per tendon, rod frame."""
+        return [(self._seg_of[i], math.degrees(math.atan2(t.z, t.y)) % 360.0, t.y, t.z, t.anchor)
+                for i, t in enumerate(self.tendons)]
+
+    @property
+    def mu(self):
+        return max((t.mu for t in self.tendons), default=0.0)
+
+    @property
+    def pretension(self):
+        return max((t.pretension for t in self.tendons), default=0.0)
 
     # ---------------------------------------------------------------- actuation
     def tendon_forces(self, actuation):
-        """actuation: list of (psi_deg, F) per segment -> force of every tendon."""
+        """actuation: list of (psi_deg, F) per segment (psi in the rod frame) -> force of every tendon."""
         from scipy.optimize import nnls
-        F = np.full(len(self.tendon_info), self.pretension)
+        F = np.array([t.pretension for t in self.tendons], float)
         for sg, act in zip(self.segments, actuation):
             if act is None:
                 continue
             psi, Fm = act
             if Fm <= 0:
                 continue
-            ang = np.radians(sg["angles"])
+            ang = np.radians(sg["rod_angles"])
             A = np.vstack([np.cos(ang), np.sin(ang)])
             b = Fm * np.array([math.cos(math.radians(psi)), math.sin(math.radians(psi))])
             f, _ = nnls(A, b)
@@ -124,17 +125,25 @@ class TDCR3DModel:
 
     def load_case(self, actuation, payload_g=0.0, gravity=False, tip_force=None):
         F = self.tendon_forces(actuation)
-        tendons = [Tendon3D(float(F[i]), y, z, self.mu, s_end=se, name=f"seg{j + 1}@{a:.0f}")
-                   for i, (j, a, y, z, se) in enumerate(self.tendon_info)]
+        tl = [Tendon3D(float(F[i]), t.y, t.z, t.mu, s_end=t.anchor, name=t.name)
+              for i, t in enumerate(self.tendons)]
         tf = np.zeros(3)
         if payload_g:
             tf += np.array([0.0, -payload_g * G_MM, 0.0])        # robot points +Y: payload hangs along -Y
         if tip_force is not None:
             tf += np.asarray(tip_force, float)
-        return LoadCase3D(tendons=tendons, tip_force=tuple(tf), gravity=(0.0, -9.81, 0.0) if gravity else None)
+        return LoadCase3D(tendons=tl, tip_force=tuple(tf), gravity=(0.0, -9.81, 0.0) if gravity else None)
 
     def solve(self, actuation, payload_g=0.0, gravity=False, m0_guess=None):
         return self.rod.solve(self.load_case(actuation, payload_g, gravity), m0_guess=m0_guess)
+
+    def anchor_check(self, t, F):
+        """Knot / crimp of tendon t punching through the material it bears on."""
+        mat = self.anchor_material
+        tau = F / (math.pi * t.knot * t.t_anchor)
+        cap = 0.6 * (mat.strength_z if self.ctx.layer_normal[0] > 0.5 else mat.uts)
+        return tau / cap, (f"tendon knot/crimp ({t.knot:.1f} mm) punching through {t.t_anchor:.1f} mm of "
+                           f"{mat.name}, tau={tau:.2f} MPa")
 
     def assess(self, sol, lc=None):
         a = evaluate_3d(self.rod, sol, self.ctx)
@@ -145,11 +154,16 @@ class TDCR3DModel:
                 continue
             k = np.searchsorted(sol.s_mid, sg["s_end"]) - 1
             k = int(np.clip(k, 0, len(sol.s_mid) - 1))
-            Fmax = float(sol.tendon_force[k, ids].max())
-            if Fmax > 0:
-                u, d = self.planar.anchor_check(Fmax)
+            best = None
+            for i in ids:
+                Fi = float(sol.tendon_force[k, i])
+                if Fi > 0:
+                    u, d = self.anchor_check(self.tendons[i], Fi)
+                    if best is None or u > best[0]:
+                        best = (u, d)
+            if best is not None:
                 key = "anchor_pullout" if len(self.segments) == 1 else f"anchor_pullout_seg{sg['index'] + 1}"
-                a.extra[key] = (u, f"segment {sg['index'] + 1}: {d}")
+                a.extra[key] = (best[0], f"segment {sg['index'] + 1}: {best[1]}")
         vrod, vsol = planar_equivalent(self.rod, sol)
         closed, where = contact_state(vrod, vsol)
         return a, closed, where
@@ -165,7 +179,7 @@ class TDCR3DModel:
         for i, lam in enumerate(np.linspace(0.0, 1.0, steps + 1)):
             act = [None] * len(self.segments)
             for j in segs:
-                act[j] = (direction_deg, lam * min(F_max, self.segments[j]["max_force"]))
+                act[j] = (direction_deg - self.dir_offset, lam * min(F_max, self.segments[j]["max_force"]))
             sol = self.solve(act, payload_g, gravity, m0_guess=m0)
             if not sol.ok:
                 break
@@ -183,7 +197,7 @@ class TDCR3DModel:
         segs = range(len(self.segments)) if segment is None else [segment]
         act = [None] * len(self.segments)
         for j in segs:
-            act[j] = (direction_deg, min(F, self.segments[j]["max_force"]))
+            act[j] = (direction_deg - self.dir_offset, min(F, self.segments[j]["max_force"]))
         return act
 
     def sweep_result(self, F_max=None, steps=None, direction_deg=0.0, segment=None, payload_g=0.0,
@@ -193,7 +207,7 @@ class TDCR3DModel:
         from .analysis import SweepResult, StepResult, find_limits
         segs = range(len(self.segments)) if segment is None else [segment]
         F_max = float(F_max if F_max is not None else max(self.segments[j]["max_force"] for j in segs))
-        n = int(steps or self.d.get("loads", {}).get("steps", 20))
+        n = int(steps or self.steps_default)
         st, m0 = [], None
         for F in np.linspace(0.0, F_max, n + 1):
             sol = self.solve(self.actuation(F, direction_deg, segment), payload_g, gravity, m0_guess=m0)
@@ -207,7 +221,7 @@ class TDCR3DModel:
             if verbose:
                 gm, gu = a.governing()
                 print(f"  tendon force={F:8.3f} N: angle={sol.tip_angle_deg:7.2f} deg toward "
-                      f"{sol.bend_direction_deg:6.1f} deg, max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else ""))
+                      f"{(sol.bend_direction_deg + self.dir_offset) % 360:6.1f} deg, max util={gu:5.2f} ({gm})" + ("  [gap closed]" if closed else ""))
         sw = SweepResult("tendon force", "N", st)
         find_limits(sw, F_max)
         sw.warnings = list(self.warnings)
@@ -219,7 +233,7 @@ class TDCR3DModel:
         act = self.actuation(F, direction_deg, segment)
         s0 = self.solve(act)
         R0 = s0.R[0]
-        a = math.radians(direction_deg)
+        a = math.radians(direction_deg - self.dir_offset)
         bend = R0 @ np.array([math.cos(a), math.sin(a), 0.0])
         t = s0.tip_direction
         nvec = bend - (bend @ t) * t
@@ -293,12 +307,91 @@ class TDCR3DModel:
         return dict(points=pts, summary=summary, segments=[dict(length=s["length"], n=s["n"],
                     radius=s["radius"], max_force=s["max_force"]) for s in self.segments])
 
+
+class TDCR3DModel(Multi3D):
+    def __init__(self, design: dict, material_overrides: dict | None = None):
+        self.d = design
+        segs = design.get("segments") or []
+        explicit = design.get("tendon") or []
+        if not segs and not explicit:
+            raise ValueError("a 3-D TDCR design needs [[segments]] or [[tendon]] tables")
+        td = design.setdefault("tendons", {})
+        ld = design.get("loads", {})
+        hole_d = float(td.get("hole_diameter", 1.2))
+        dflt = tdn.defaults_from(td, ld.get("max_tendon_force", 20.0), hole_d)
+        dflt["pretension"] = float(td.get("pretension", 0.0))
+        self.tendons = []
+        ends, s_end = [], 0.0
+        for j, sg in enumerate(segs):
+            s_end += float(sg["length"])
+            ends.append(s_end)
+            n = int(sg.get("tendons", 0 if explicit else 3))
+            r = float(sg.get("radius", td.get("offset", 5.0)))
+            ph = float(sg.get("phase_deg", 0.0))
+            fmax = float(sg.get("max_force", dflt["max_force"]))
+            for k in range(n):
+                a = ph + 360.0 * k / n
+                y, z = r * math.cos(math.radians(a)), r * math.sin(math.radians(a))
+                self.tendons.append(tdn.TendonDef(f"seg{j + 1}@{a % 360:.0f}", y, z, s_end, fmax, dflt["friction_mu"],
+                                                  dflt["pretension"], dflt["knot_diameter"],
+                                                  dflt["anchor_thickness"], anchor_tip=(j == len(segs) - 1)))
+        if segs:
+            self.L = s_end
+        else:
+            if "length" not in design.get("geometry", {}):
+                raise ValueError("[geometry] length is needed when the tendons are given as [[tendon]] tables")
+            self.L = float(design["geometry"]["length"])
+        if explicit:
+            more, warn = tdn.parse(explicit, self.L, dflt, holes=None, segment_ends=ends or None)
+            self.tendons += more
+        else:
+            warn = []
+        for t in self.tendons:
+            t.y, t.z = t.u, t.v
+        self.segments = tdn.segments(self.tendons, self.L)
+        gen = {j: sg for j, sg in enumerate(segs)}
+        for sg in self.segments:            # keep the [[segments]] description where it applies
+            j = next((jj for jj, e in enumerate(ends) if abs(e - sg["s_end"]) < 1e-6), None)
+            if j is not None and not explicit:
+                sg.update(phase=float(gen[j].get("phase_deg", 0.0)))
+        if self.segments and self.segments[-1]["s_end"] < self.L - 1e-6:
+            warn.append(f"No tendon reaches the tip: the last {self.L - self.segments[-1]['s_end']:.0f} mm "
+                        "are passive.")
+        holes = [(t.y, t.z) for t in self.tendons]
+        d2 = dict(design)
+        d2["geometry"] = dict(design.get("geometry", {}), length=self.L)
+        d2["tendons"] = dict(td, offset=self.segments[0]["radius"], antagonist=False)
+        self.planar = _Sections(d2, holes, material_overrides)
+        self.warnings = list(self.planar.warnings) + warn
+        if self.planar.layout == "notched":
+            self.warnings.append("Notched layout: the notches only open in one plane, so bending toward "
+                                 "other directions is much stiffer. Use 'uniform' or 'disks' for 3-D robots.")
+        for sg in self.segments:
+            if sg["n"] < 3 and sg["n"] != 2:
+                self.warnings.append(f"Segment {sg['index'] + 1} has {sg['n']} tendon(s): it can only bend "
+                                     "toward its tendons. Use 2 (antagonistic pair, planar) or >= 3 for 3-D.")
+        self.warnings += [w for w in tdn.check_segments(self.segments, self.tendons) if "two tendons" in w]
+        self.ctx = self.planar.ctx
+        ds = max(h for _, _, h in self.planar.rod.steps)
+        self.rod = Rod3D(self.planar.rod.elements, float(design.get("geometry", {}).get("base_angle_deg", 90.0)),
+                         ds_max=ds)
+        self.name = design.get("name", "tdcr3d")
+        self.steps_default = int(ld.get("steps", 20))
+        self.anchor_material = self.planar.disk_mat if self.planar.layout == "disks" else self.planar.mat
+        self._finish_tendons()
+
     def describe(self):
         lines = [f"3-D TDCR '{self.name}': {len(self.segments)} segment(s), total length {self.L:g} mm, "
                  f"layout {self.planar.layout}, backbone {self.planar.mat.name}"]
         for sg in self.segments:
-            lines.append(f"  segment {sg['index'] + 1}: {sg['length']:g} mm, {sg['n']} tendons at r={sg['radius']:g} mm "
-                         f"({', '.join(f'{a % 360:.0f}' for a in sg['angles'])} deg), max {sg['max_force']:g} N")
+            if "phase" in sg:
+                lines.append(f"  segment {sg['index'] + 1}: {sg['length']:g} mm, {sg['n']} tendons at r={sg['radius']:g} mm "
+                             f"({', '.join(f'{a % 360:.0f}' for a in sg['angles'])} deg), max {sg['max_force']:g} N")
+            else:
+                lines.append(f"  segment {sg['index'] + 1}: {sg['length']:g} mm (anchored at {sg['s_end']:g} mm), tendons "
+                             + ", ".join(f"{self.tendons[i].name} at {self.tendons[i].angle:.0f} deg / "
+                                         f"r={self.tendons[i].radius:g} mm" for i in sg["tendon_ids"])
+                             + f", max {sg['max_force']:g} N")
         f2 = self.rod.elements[0].section._fibers2d
         lines.append(f"  section: EI {f2.EIy:.0f} / {f2.EIz:.0f} N mm^2, GJ {f2.GJ:.0f} N mm^2; "
                      f"friction mu={self.mu:g}, pretension {self.pretension:g} N")

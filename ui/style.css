@@ -498,3 +498,43 @@ kbd { font-family: var(--mono); font-size: 11px; background: #1b1b1b; border: 1p
 .welcome h2 + p { margin-bottom: 12px; }
 /* nothing to play or read out until a model is loaded */
 .vp-empty:not([style*="none"]) ~ .stats, .vp-empty:not([style*="none"]) ~ .world-ctrl { display: none; }
+
+/* ------------------------------------------------------------------ tendon editor / design form */
+.modal.wide { width: min(1120px, 96vw); position: relative; }
+.btn.mini { padding: 1px 7px; font-size: 11px; }
+.sbtns .sp { flex: 1; }
+.chk { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+.te { display: grid; grid-template-columns: minmax(300px, 1.15fr) minmax(280px, 1fr); gap: 14px; }
+.te-left, .te-right { min-width: 0; }
+.te-sec { width: 100%; aspect-ratio: 1 / 1; max-height: 52vh; border: 1px solid var(--line); border-radius: 4px; cursor: crosshair; touch-action: none; display: block; }
+.te-sec .te-t { cursor: grab; }
+.te-bar { width: 100%; height: 54px; border: 1px solid var(--line); border-radius: 4px; display: block; touch-action: none; cursor: pointer; }
+.te-barlbl { display: flex; font-size: 11px; color: var(--muted); margin: 8px 2px 2px; }
+.te-barlbl .sp { flex: 1; }
+.te-view { font-size: 11.5px; margin-top: 4px; }
+.te-note { font-size: 12px; background: var(--accent-bg); border: 1px solid rgba(245,129,19,.35); border-radius: 4px; padding: 5px 8px; margin: 0 0 8px; }
+.te-list { max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--input); }
+.te-seg + .te-seg { border-top: 1px solid var(--line); }
+.te-segh { display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-weight: 500; font-size: 12px; }
+.te-segh i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.te-row { display: grid; grid-template-columns: 1fr 1.3fr 60px 24px 24px; align-items: center; gap: 4px; padding: 2px 8px 2px 24px; font-size: 12px; cursor: pointer; }
+.te-row:hover { background: rgba(255,255,255,.04); }
+.te-row.on { background: var(--accent-bg); }
+.te-row .nm { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.te-row .ps { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.te-row .mf { text-align: right; font-family: var(--mono); font-size: 11px; }
+.te-btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.te-def summary, .te-more summary { cursor: pointer; color: var(--muted); font-size: 12px; margin: 6px 0; }
+.te-sub { display: none; position: absolute; inset: 0; background: rgba(0,0,0,.45); border-radius: 6px; z-index: 5; place-items: center; }
+.te-sub.on { display: grid; }
+.te-dlg { width: min(470px, 92%); max-height: 90%; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 12px 36px rgba(0,0,0,.6); padding: 12px 14px; }
+.te-dlgh { font-weight: 500; margin-bottom: 8px; }
+.te-dlg .sform { grid-template-columns: 170px 1fr; }
+.te-anc { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.te-anc input:disabled, .te-dlg input:disabled { opacity: .5; }
+.te-tpls { display: grid; gap: 6px; }
+.te-tpl { display: grid; grid-template-columns: 20px 1fr; gap: 2px 6px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; background: var(--input); }
+.te-tpl input { grid-row: span 2; margin-top: 3px; }
+.te-tpl span { font-size: 12px; }
+@media (max-width: 760px) { .te { grid-template-columns: 1fr; } }

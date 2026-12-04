@@ -139,7 +139,7 @@ def apply_process(materials: dict, key: str | None) -> dict:
 
 # ============================================================================ built-ins
 def _tdcr_design(d, overrides):
-    if d.get("segments"):
+    if d.get("model", "beam") != "voxel" and (d.get("segments") or d.get("tendon")):
         return _tdcr3d_design(d, overrides)
     if d.get("model", "beam") == "voxel":
         return _voxel_design(d, overrides, "tdcr")
@@ -155,14 +155,15 @@ def _tdcr3d_design(d, overrides):
 def _voxel_design(d, overrides, typ):
     from .geometry import parametric
     from .part_model import PartModel, merge_cfg
-    from .part_study import PartStudy
     vm = parametric.pneumatic_voxels(d) if typ == "pneumatic" else parametric.tdcr_voxels(d)
     cfg = merge_cfg(d.get("simulation", {}))
     cfg["part"]["type"] = typ
     if d.get("process") and "process" not in d.get("simulation", {}).get("part", {}):
         cfg["part"]["process"] = d["process"]
     pm = PartModel(vm, cfg, material_overrides=overrides)
-    return "part", pm, PartStudy(pm), cfg
+    from .part3d import build_part_models
+    model, study = build_part_models(pm)
+    return "part", model, study, cfg
 
 
 register_robot_type(RobotType(

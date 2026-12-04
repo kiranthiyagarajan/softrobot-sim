@@ -48,8 +48,9 @@ def main(argv=None):
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--creep", action="store_true",
                     help="bend angle after holding the load (target-angle load, else half of max) for 10 s - 1 week")
-    g3 = ap.add_argument_group("3-D / multi-segment designs (type = 'tdcr3d')")
-    g3.add_argument("--direction", type=float, default=0.0, help="bending direction [deg] (0 = +y, 90 = +z)")
+    g3 = ap.add_argument_group("3-D / multi-tendon robots (type = 'tdcr3d', or [[tendon]] tables)")
+    g3.add_argument("--direction", type=float, default=0.0, help="bending direction [deg]: designs 0 = +y, 90 = +z; sliced parts: angle in the "
+                         "slice plane, as in the tendon editor")
     g3.add_argument("--segment", type=int, help="actuate only this segment (1, 2, ...); default all")
     g3.add_argument("--payload", type=float, default=None, help="tip payload [g] (default [loads] payload_g)")
     g3.add_argument("--workspace", action="store_true", help="map the reachable workspace and payload stiffness")
@@ -84,7 +85,7 @@ def main(argv=None):
 
     print(f"\nRunning load sweep ...")
     seg = (a.segment - 1) if a.segment else None
-    if kind == "tdcr3d":
+    if getattr(model, "is3d", False):
         pl = a.payload if a.payload is not None else 0.0
         sw = model.sweep_result(F_max=a.max_load, steps=a.steps, direction_deg=a.direction, segment=seg,
                                 payload_g=pl, verbose=verbose)
@@ -136,7 +137,7 @@ def main(argv=None):
                  f"(placeholder coefficients until calibrated)")
     if a.creep:
         from softrobot_sim.creep import creep_response, HOLD_LABELS
-        if kind == "tdcr3d":
+        if getattr(model, "is3d", False):
             act = model.actuation(ref_load, a.direction, seg)
             solve = lambda: model.solve(act, pl)  # noqa: E731
         else:
@@ -147,7 +148,7 @@ def main(argv=None):
             f"{lb} {r['angle']:.1f} deg" for lb, r in zip(HOLD_LABELS, cr) if r["ok"]))
     print("\n" + "\n".join(lines))
     extra = ["## Key numbers", ""] + [f"- {l}" for l in lines] + [""] + extra
-    if kind == "tdcr3d" and a.workspace:
+    if getattr(model, "is3d", False) and a.workspace:
         import json
         from softrobot_sim.tdcr3d import plot_workspace
         from softrobot_sim.server_api import clean

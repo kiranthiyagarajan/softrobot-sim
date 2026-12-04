@@ -70,6 +70,19 @@ stiff.
   warnings are reported); `export` writes self-contained packs. Packs are data only and cannot
   replace a built-in process. `tomlw.py` is the small TOML writer used by `export` and calibration.
 
+### 4b. Tendons (`tendons.py`, `part3d.py`, `tdcr3d.py`)
+`[[tendon]]` tables (design files and part settings) are parsed by `tendons.parse` into `TendonDef`s
+(position in the editor frame, anchor arc length, max force, friction, pretension, knot). Tendons with
+the same anchor form a segment (`tendons.segments`). `tdcr3d.Multi3D` holds everything that does not
+depend on where the sections come from: nnls actuation per segment, load cases (`Tendon3D` with
+`s_end`), per-tendon anchor checks, sweeps, tip stiffness and the workspace map. `TDCR3DModel` builds
+sections from a design (`[[segments]]` and/or `[[tendon]]`); `part3d.Part3DModel` wraps a `PartModel`
+and gives a hole-following tendon its position in every slice (`el.meta["tendon_yz"]`). Positions
+are stored in the part's slice-plane axes and turned into the section frame with `pm.b`; user
+directions are converted with `dir_offset`. `part3d.build_part_models` returns the 3-D model when a
+part has `[[tendon]]` tables (loader, registry and server use it). `tendons.replace_blocks` rewrites
+only the `[[tendon]]` (and `[[segments]]`) tables of a TOML file, keeping comments.
+
 ### 4a. Robot types and processes (`registry.py`)
 `RobotType` describes a robot family: its label, actuation and load unit (`load_sign`,
 `config_section`, `max_load_key`), how a design TOML is built (`from_design`) and whether sliced files
@@ -217,6 +230,10 @@ Long tasks run as a single background `Job`; the front end polls `/api/job` for 
 | POST | `/api/config` `{text}` or `{patch}` | edit the part's TOML |
 | GET | `/api/materials` | library, calibrated and pack materials, installed packs, processes |
 | GET | `/api/types` | registered robot types and processes |
+| GET | `/api/tendons?s=` | tendon editor: cross-section at s (boxes), detected holes, current tendons, defaults |
+| POST | `/api/tendons` `{tendons, defaults}` | write `[[tendon]]` tables (empty list on a part: back to the automatic tendon) |
+| GET | `/api/templates` | example designs for File → New design |
+| POST | `/api/new_design` `{template, name}` | copy a template to `uploads/<name>.toml` |
 | POST | `/api/packs/import` | check and install a pack (raw body, `X-Filename`); 400 with the report if refused |
 | POST | `/api/packs/import_path` `{path}` | same, from a file on disk |
 | POST | `/api/packs/export` `{materials, name, description, author, version, processes}` | write `results/packs/<name>.toml` |
@@ -236,7 +253,10 @@ Long tasks run as a single background `Job`; the front end polls `/api/job` for 
 | GET | `/api/validation` | headline numbers from `validation/**/results*.json` |
 
 Front-end state lives in four objects in `ui/app.js`: `S` (session/model/sweep), `V` (Three.js
-viewport), `P` (charts) and `ST` (print study).
+viewport), `P` (charts) and `ST` (print study). `ui/editors.js` has the tendon editor (`TE`), the
+design form shown in the Settings tab (`DSPEC`; `model_info` sends the design as `design`) and
+File → New design. Settings on a design analysed through the part pipeline (pneumatic) are written to
+its `[simulation.*]` tables.
 
 ## Extending
 

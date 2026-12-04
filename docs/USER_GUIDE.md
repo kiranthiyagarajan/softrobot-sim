@@ -14,6 +14,8 @@ target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 - [6. Calibrating with test prints](#6-calibrating-with-test-prints)
   - [Material packs and manufacturing processes](#material-packs-and-manufacturing-processes)
 - [7. Print-settings study](#7-print-settings-study-no-re-slicing)
+  - [Tendons: where they run and where they are tied off](#tendons-where-they-run-and-where-they-are-tied-off)
+  - [Designs without CAD](#designs-without-cad)
 - [8. 3-D and multi-segment robots](#8-3-d-and-multi-segment-robots)
 - [9. Fatigue life and creep](#9-fatigue-life-and-creep)
 - [10. Inverse design](#10-inverse-design)
@@ -307,11 +309,69 @@ to print it.
 Checked against real Bambu Studio slices, bend angles agree within 1–5 %. Use the study to **rank**
 variants, then confirm the chosen one with a real slice and ideally a bend test.
 
+### Tendons: where they run and where they are tied off
+
+Everything here can be done in the app or written in the TOML file. Both write and read the same
+`[[tendon]]` tables, so you, a script or an AI assistant can use whichever is easier.
+
+**In the app: Simulation → Tendons…** (or *Tendon editor…* in the Settings tab):
+
+1. **Click the cross-section** to add a tendon. On a sliced file or mesh it snaps to a detected hole and
+   then follows that hole along the robot (holes are numbered; holes that stop early are still found).
+   Elsewhere it keeps the position you clicked. Drag a tendon to move it; click it to edit it.
+2. A **dialog** asks for the rest: its name, where it is **tied off** (the tip, or a distance from the
+   clamped base), its largest pull (*max force*) and, under *More parameters*, friction, pretension,
+   knot diameter and the material thickness under the knot. Leave a field blank to use the default
+   shown (the defaults for all tendons are in the editor too).
+3. Tendons tied off at the same place form a **segment**; the **length bar** under the cross-section
+   shows them in colour. Drag a segment's marker along the bar to move where all its tendons are tied
+   off. Click the bar to see the cross-section somewhere else.
+4. **Add a segment (equally spaced)…** places 2–12 tendons around the axis in one go (on a sliced part
+   each goes into the nearest free hole). **A tendon in every hole** adds one per detected hole.
+5. **Save & re-simulate**. With tendons defined, the robot is simulated in 3-D: the toolbar gets
+   *Direction*, *Segment* and *Payload*, and the workspace map works (section 8).
+
+On a sliced part, **Back to automatic tendon** removes the list again (planar model, the hole farthest
+from the centre is pulled). Positions on a sliced part are measured from the robot's centre line in
+the part's slice plane, so they match the X/Y of your CAD for a robot printed upright.
+
+**In the file** (`<part>.toml` next to a sliced file, or the design file):
+
+```toml
+[[tendon]]
+name = "proximal"
+hole = 1                   # sliced file / mesh: follow detected hole 1
+anchor = 60.0              # mm from the base; "tip" or left out = the free end (or where its hole ends)
+max_force = 15.0           # N
+
+[[tendon]]
+name = "distal"
+angle_deg = 180.0          # or a fixed position: angle (part: from X toward Y; design: from +y toward +z)
+radius = 6.0               # mm from the centre line
+friction_mu = 0.15         # optional per tendon: friction_mu, pretension, knot_diameter, anchor_thickness
+```
+
+Defaults for every tendon come from `[tendons]` (`max_force` for parts, `[loads] max_tendon_force` for
+designs, `friction_mu`, `pretension`, `knot_diameter`, `tip_anchor_thickness`). Each tendon's anchor
+gets its own pull-through check. The file is checked when it is loaded: an unknown key, a hole number
+that does not exist or an anchor beyond the tip is reported with the tendon's name.
+
+### Designs without CAD
+
+**File → New design (no CAD)…** starts a design file from one of the examples (notched or disk TDCR,
+two-segment 3-D TDCR, PneuNet) in your uploads folder. The **Settings** tab then shows every design
+value as a form: geometry and layout, backbone shape, notches or disks, materials, print settings and
+loads. Only the fields that apply are shown; for example, choosing *disks* shows the disk fields with
+sensible starting values. *Apply & re-simulate* writes only what you changed into the file, keeping
+its comments. The raw TOML stays available underneath.
+
 ## 8. 3-D and multi-segment robots
 
-Parametric designs with `type = "tdcr3d"` (or a `tdcr` design with `[[segments]]`) use the spatial rod
-solver: bending in any direction, torsion, out-of-plane loads, and several segments with their own
-tendons. Example: `designs/tdcr3d_two_segment.toml`.
+Parametric designs with `type = "tdcr3d"` (or a `tdcr` design with `[[segments]]` or `[[tendon]]`
+tables), and sliced files or meshes with `[[tendon]]` tables, use the spatial rod solver: bending in
+any direction, torsion, out-of-plane loads, and several segments with their own tendons. Example:
+`designs/tdcr3d_two_segment.toml`. `[[segments]]` is a shorthand for equally spaced tendons; the tendon
+editor turns it into individual `[[tendon]]` tables when it saves.
 
 ```toml
 type = "tdcr3d"
