@@ -7,8 +7,14 @@ page), so a failure can be diagnosed from the run summary or the API alone.
     python packaging/ci_run.py "title" command arg ...
 """
 import collections
+import re
 import subprocess
 import sys
+
+# PyInstaller's "WARNING: Library not found ..." lines are harmless and can be hundreds long; GitHub cuts
+# an annotation at a few KB, so they would push the real error out of it.
+NOISE = re.compile(r"^\d+ (WARNING|INFO): ")
+LIMIT = 3500
 
 
 def _esc(s: str) -> str:
@@ -23,11 +29,12 @@ def main() -> int:
     for line in p.stdout:
         sys.stdout.write(line)
         sys.stdout.flush()
-        tail.append(line.rstrip())
+        if not NOISE.match(line):
+            tail.append(line.rstrip())
     rc = p.wait()
     if rc:
         t = _esc(title).replace(":", "%3A").replace(",", "%2C")
-        print(f"::error title={t} (exit {rc})::" + _esc("\n".join(tail)))
+        print(f"::error title={t} (exit {rc})::" + _esc("\n".join(tail)[-LIMIT:]))
     return rc
 
 

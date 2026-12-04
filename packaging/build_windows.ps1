@@ -33,6 +33,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 
 function Test-Smoke([string]$exe, [string]$out) {
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+    $env:SOFTROBOT_SIM_HOME = Join-Path (Get-Location) "build\smoke_home"    # not the real workspace
     # windowed program: wait for it explicitly
     $p = Start-Process $exe -Wait -PassThru -NoNewWindow `
          -ArgumentList "simulate", "designs\tdcr_notched_tpu95.toml", "--steps", "4", "--quiet", "--out", $out
@@ -71,7 +72,7 @@ if (-not $SkipPortable) {
     Copy-Item build\onefile\SoftRobotSim.exe $portable -Force
     Test-Smoke $portable "build\smoke_onefile"
 }
-Remove-Item Env:SRS_ONEFILE -ErrorAction SilentlyContinue
+Remove-Item Env:SRS_ONEFILE, Env:SOFTROBOT_SIM_HOME -ErrorAction SilentlyContinue
 
 Write-Host "`nBuilt:"
 Get-ChildItem dist -File | ForEach-Object { "  {0}  ({1:N1} MB)" -f $_.Name, ($_.Length / 1MB) }

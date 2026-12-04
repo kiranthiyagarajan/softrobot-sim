@@ -348,6 +348,21 @@
 <div class="modal-veil" id="modal"><div class="modal"><div class="modal-head"><span id="modalTitle"></span><span class="sp"></span><button class="icon-btn" id="modalClose" title="Close (Esc)">✕</button></div><div class="modal-body" id="modalBody"></div></div></div>
 <input type="file" id="csvInput" class="hidden" accept=".csv,.txt">
 
+<script>
+  // report script errors to the app's log (app.log / terminal), also those that stop app.js loading
+  (function () {
+    let n = 0;
+    function send(msg) {
+      if (n++ > 20) return;
+      try {
+        fetch("/api/clientlog", { method: "POST", headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ msg: String(msg).slice(0, 500) }) });
+      } catch (e) { /* nothing to report to */ }
+    }
+    window.addEventListener("error", e => send(`${e.message} (${(e.filename || "").split("/").pop()}:${e.lineno})`));
+    window.addEventListener("unhandledrejection", e => send(`unhandled: ${e.reason && (e.reason.stack || e.reason)}`));
+  })();
+</script>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
 <script src="vendor/chart.umd.min.js"></script>

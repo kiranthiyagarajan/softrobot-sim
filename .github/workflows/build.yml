@@ -206,7 +206,9 @@ jobs:
           xvfb-run -a python packaging/ci_gui_check.py env APPIMAGE_EXTRACT_AND_RUN=1 dist/SoftRobotSim-*-Linux-x86_64.AppImage
       - name: Diagnose a failed start
         if: failure()
-        run: python packaging/ci_run.py "Linux start diagnostics" bash packaging/ci_linux_diag.sh
+        run: |
+          sudo apt-get install -y -qq xvfb >/dev/null || true
+          python packaging/ci_run.py "Linux start diagnostics" bash packaging/ci_linux_diag.sh
       - uses: actions/upload-artifact@v4
         with:
           name: linux
@@ -219,6 +221,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+      - name: The tag must match the version in the code
+        run: |
+          v=$(python3 -c "import re; print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', open('softrobot_sim/__init__.py').read()).group(1))")
+          if [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "::error title=Version mismatch::tag ${GITHUB_REF_NAME} but softrobot_sim/__init__.py says $v (the app would always report an update)"
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: artifacts

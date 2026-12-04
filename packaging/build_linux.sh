@@ -26,21 +26,26 @@ build/venv/bin/python -m PyInstaller --noconfirm --clean --log-level WARN packag
 # build machine (CI: apt-get install libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
 # libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 ...).
 echo "Bundling the X11 libraries Qt needs ..."
-QTLIB=$(dirname "$(find dist/SoftRobotSim -name 'libQt6XcbQpa.so.6' | head -1)")
-QXCB=$(find dist/SoftRobotSim -path '*platforms/libqxcb.so' | head -1)
-ldd "$QTLIB/libQt6XcbQpa.so.6" "$QXCB" | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | sort -u |
-  while read -r name path; do
-    case "$name" in
-      libxcb-*|libxkbcommon*) [ -e "$QTLIB/$name" ] || { cp -L "$path" "$QTLIB/$name"; echo "  + $name"; } ;;
-    esac
-  done
-MISSING=$(LD_LIBRARY_PATH="$QTLIB" ldd "$QTLIB/libQt6XcbQpa.so.6" "$QXCB" | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
-if [ -n "$MISSING" ]; then
-  echo "Qt's X11 plugin needs libraries that are not installed on this build machine: $MISSING"
-  echo "Install them (Debian/Ubuntu: the matching libxcb-* / libxkbcommon-x11-0 packages) and build again."
-  exit 1
+QXPA=$(find dist/SoftRobotSim -name 'libQt6XcbQpa.so*' -type f | head -n 1 || true)
+QXCB=$(find dist/SoftRobotSim -path '*platforms/libqxcb.so' | head -n 1 || true)
+echo "  plugin: ${QXCB:-not found}; xcb library: ${QXPA:-not found}"
+if [ -n "$QXPA" ] && [ -n "$QXCB" ]; then
+  QTLIB=$(dirname "$QXPA")
+  { ldd "$QXPA" "$QXCB" || true; } | awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' | sort -u |
+    while read -r name path; do
+      case "$name" in
+        libxcb-*|libxkbcommon*) [ -e "$QTLIB/$name" ] || { cp -L "$path" "$QTLIB/$name"; echo "  + $name"; } ;;
+      esac
+    done
+  MISSING=$({ LD_LIBRARY_PATH="$QTLIB" ldd "$QXPA" "$QXCB" || true; } | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+  if [ -n "$MISSING" ]; then     # the start test below shows whether the window still opens
+    echo "::warning title=Linux bundle::Qt's X11 plugin needs libraries not installed on the build machine: $MISSING"
+  fi
+else
+  echo "::warning title=Linux bundle::Qt's X11 plugin was not found in the bundle"
 fi
 
+export SOFTROBOT_SIM_HOME="$PWD/build/smoke_home"     # keep the smoke tests out of the real workspace
 echo "Smoke test (folder build) ..."
 rm -rf build/smoke
 dist/SoftRobotSim/SoftRobotSim simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out build/smoke

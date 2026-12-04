@@ -173,10 +173,16 @@ A planar, extensible Kirchhoff (Cosserat) rod:
 (static HTML, CSS and JS; Three.js r128, Chart.js 4.4.0 and the Roboto fonts are bundled in `ui/vendor/`,
 see its `LICENSES.md`) and a JSON API backed by `softrobot_sim/server_api.py:Session`.
 `softrobot_sim/desktop.py` shows that page in a native window (pywebview → Edge WebView2 on Windows),
-running the server on a background thread; closing the window shuts it down. On Windows the port is
+running the server on a background thread (pywebview → WebKit on macOS, bundled Qt WebEngine in the
+Linux AppImage). Closing the window shuts the server down once no other window or browser tab has
+used it for 6 s. On Windows the port is
 bound exclusively (`SO_EXCLUSIVEADDRUSE`), and a second launch hands `--open` files to the running app
 through `/api/inbox` instead of starting another server. `desktop.py` also writes the Windows
 shortcuts (`pythonw.exe -m softrobot_sim app`, or the exe).
+The server only answers requests addressed to `localhost`/`127.0.0.1`/`::1` (no DNS rebinding) and
+refuses POSTs that carry another site's `Origin`, so web pages open in the user's browser cannot drive
+it; the slicer hook and the command line send no `Origin` and are allowed. Script errors in the page
+are posted to `/api/clientlog` and end up in the terminal or `app.log`.
 Long tasks run as a single background `Job`; the front end polls `/api/job` for log lines and progress.
 
 | Method | Endpoint | Purpose |
@@ -196,7 +202,10 @@ Long tasks run as a single background `Job`; the front end polls `/api/job` for 
 | POST | `/api/workspace` `{samples, payload}` | 3-D workspace and payload map (job) |
 | POST | `/api/design`, `/api/design/cancel` | inverse design (job); writes `uploads/<design>_optimized.toml` |
 | POST | `/api/inbox` `{path, source}` | a new file from the slicer hook or a watched folder |
-| GET | `/api/ping` | inbox version (the UI polls it every 2 s and loads new files), current model, job state |
+| GET | `/api/ping` | inbox version (the UI polls it every 2 s and loads new files), current model, job state, pid, whether the window is shown, platform, UI files served |
+| GET | `/api/update` | installed app: the newest GitHub release and whether it is newer (`softrobot_sim/updates.py`) |
+| POST | `/api/shortcut` | Windows: desktop and Start-menu shortcuts |
+| POST | `/api/clientlog` `{msg}` | a script error from the page, written to the log |
 | GET/POST | `/api/study`, `/api/study/run`, `/api/study/cancel`, `/api/study/load` | print-settings study |
 | POST | `/api/report`, `/api/export_stl` | outputs (job) |
 | GET | `/api/job?since=n` | job state, new log lines, progress, result |

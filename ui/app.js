@@ -1739,6 +1739,10 @@ async function boot() {
   S.inboxSeen = 0;
   try {
     const pg = await api("/api/ping");
+    if (pg.platform && pg.platform !== "win32") {        // shortcuts are a Windows feature
+      const b = document.querySelector('[data-act="shortcut"]');
+      if (b) b.remove();
+    }
     if (pg.inbox && pg.inbox.version && pg.inbox.path !== (S.model && S.model.path)) await takeInbox(pg.inbox);
     else S.inboxSeen = pg.inbox ? pg.inbox.version : 0;
   } catch (e) { /* older server */ }

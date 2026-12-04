@@ -18,6 +18,7 @@ import os
 import socket
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -36,11 +37,31 @@ mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
 
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+LAST_REQUEST = time.monotonic()            # when a window / browser tab last talked to the server
+SERVED = 0                                 # UI files served (0 after a while: the window shows nothing)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "SoftRobotSim/1.0"
 
     def log_message(self, fmt, *args):     # keep the terminal quiet (polling)
         pass
+
+    def _allowed(self) -> bool:
+        """Only this app's own pages, the slicer hook and the command line may use the server; web
+        pages open in the user's browser may not. A page on another site that POSTs here sends its
+        own Origin; a DNS-rebinding page reaches 127.0.0.1 under its own host name."""
+        host = (self.headers.get("Host") or "").strip()
+        if getattr(self.server, "loopback_only", True):
+            name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+            if name.strip("[]").lower() not in LOOPBACK:
+                return False
+        origin = self.headers.get("Origin")
+        if origin and self.command != "GET":
+            if origin == "null" or urlparse(origin).netloc.lower() != host.lower():
+                return False
+        return True
 
     # ------------------------------------------------------------ helpers
     def _json(self, obj, code=200):
@@ -63,7 +84,9 @@ class Handler(BaseHTTPRequestHandler):
         if not path.is_file():
             self.send_error(404)
             return
+        global SERVED
         data = path.read_bytes()
+        SERVED += 1
         self.send_response(200)
         ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
         if path.suffix.lower() in (".md", ".csv", ".toml", ".txt"):
@@ -76,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ GET
     def do_GET(self):
+        global LAST_REQUEST
+        if not self._allowed():
+            return self.send_error(403)
+        LAST_REQUEST = time.monotonic()
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         p = u.path
@@ -97,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/study":
                 return self._json(SESSION.study_info())
             if p == "/api/ping":
-                return self._json(SESSION.ping())
+                return self._json({**SESSION.ping(), "served": SERVED})
             if p == "/api/validation":
                 return self._json(validation_summary())
             if p == "/api/update":
@@ -120,6 +147,11 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ POST
     def do_POST(self):
+        global LAST_REQUEST
+        if not self._allowed():
+            self._body()                       # read it, so the client gets the answer, not a reset
+            return self.send_error(403)
+        LAST_REQUEST = time.monotonic()
         p = urlparse(self.path).path
         try:
             if p == "/api/upload":
@@ -156,6 +188,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.report())
             if p == "/api/export_stl":
                 return self._json(SESSION.export_stl())
+            if p == "/api/clientlog":
+                print(f"UI: {str(d.get('msg', ''))[:500]}", flush=True)
+                return self._json({"ok": True})
             if p == "/api/shortcut":
                 from softrobot_sim import desktop
                 return self._json({"created": desktop.create_shortcuts()})
@@ -213,6 +248,14 @@ def _our_app_at(port):
         return None
 
 
+def _serve_while_used(idle=6.0):
+    """The app window was closed. A second window (started while this one was open, on macOS/Linux)
+    or a browser tab may still be using this server: keep serving until nothing has asked for
+    anything for `idle` seconds (the UI polls every 2 s while it is open)."""
+    while time.monotonic() - LAST_REQUEST < idle:
+        time.sleep(1.0)
+
+
 def _quiet_console():
     """Under pythonw / the windowed exe there is no console: keep a log file instead."""
     if sys.stdout is None or sys.stderr is None:
@@ -251,9 +294,11 @@ def main(argv=None):
         if running:                                   # already running: reuse it
             url = f"http://localhost:{a.port}/"
             if a.open:
-                f = Path(a.open).resolve()
+                f = paths.resolve_input(a.open).resolve()
                 try:
                     from softrobot_sim.slicer_hook import _post_json
+                    if not f.is_file():
+                        raise FileNotFoundError(f"no such file: {a.open}")
                     target = str(f)
                     if not any(r in f.parents for r in paths.ROOTS):    # outside: copy into uploads first
                         target = SESSION.import_file(f, source="command line")["path"]
@@ -272,13 +317,19 @@ def main(argv=None):
         print(f"Port {a.port} is in use; using port {srv.server_address[1]} "
               f"(the slicer hook needs --url http://127.0.0.1:{srv.server_address[1]})")
     port = srv.server_address[1]
+    srv.loopback_only = a.host.strip("[]").lower() in LOOPBACK
 
     if a.open:
-        f = Path(a.open).resolve()
-        if any(r in f.parents for r in paths.ROOTS):
-            SESSION.inbox_add(str(f), "command line")
-        else:
-            SESSION.import_file(f, source="command line")
+        try:
+            f = paths.resolve_input(a.open).resolve()
+            if not f.is_file():
+                raise FileNotFoundError(f"no such file: {a.open}")
+            if any(r in f.parents for r in paths.ROOTS):
+                SESSION.inbox_add(str(f), "command line")
+            else:
+                SESSION.import_file(f, source="command line")
+        except Exception as e:  # noqa - start anyway; the file just is not loaded
+            print(f"--open: could not load {a.open}: {e}")
     if a.watch:
         if not Path(a.watch).is_dir():
             ap.error(f"--watch: not a folder: {a.watch}")
@@ -291,6 +342,7 @@ def main(argv=None):
         print(f"SoftRobot Sim running at {url} (close the window to quit)")
         try:
             desktop.open_window(url, debug=a.debug)
+            _serve_while_used()
             srv.shutdown()
             return 0
         except Exception as e:  # noqa - e.g. Linux without GTK/Qt, Windows without WebView2

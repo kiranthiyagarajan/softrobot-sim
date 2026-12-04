@@ -29,7 +29,9 @@ def enabled() -> bool:
 
 
 def _ver(s: str):
-    return tuple(int(x) for x in re.findall(r"\d+", s)[:3]) or (0,)
+    """'v0.4' -> (0, 4, 0): compare release numbers, padded so that 0.4 == 0.4.0."""
+    n = [int(x) for x in re.findall(r"\d+", s)[:3]]
+    return tuple(n + [0] * (3 - len(n)))
 
 
 def _check():
@@ -40,9 +42,12 @@ def _check():
         with urllib.request.urlopen(req, timeout=6) as r:
             d = json.loads(r.read().decode("utf-8"))
         tag = str(d.get("tag_name") or "")
+        url = str(d.get("html_url") or "")
+        if not url.startswith(f"https://github.com/{REPO}/"):   # only ever link to this project
+            url = RELEASES
         with _lock:
-            _state.update(latest=tag.lstrip("v") or None, url=d.get("html_url") or RELEASES,
-                          newer=bool(tag) and _ver(tag) > _ver(__version__))
+            _state.update(latest=tag.lstrip("v") or None, url=url,
+                          newer=bool(re.search(r"\d", tag)) and _ver(tag) > _ver(__version__))
     except Exception:  # noqa - offline, rate-limited, no release yet: say nothing
         pass
     finally:
@@ -53,8 +58,11 @@ def _check():
 def status() -> dict:
     """Current knowledge; starts the background check on first use."""
     global _started
-    if enabled() and not _started:
-        _started = True
-        threading.Thread(target=_check, daemon=True).start()
+    on = enabled()
     with _lock:
-        return {**_state, "enabled": enabled()}
+        start = on and not _started
+        _started = _started or start
+        snapshot = {**_state, "enabled": on}
+    if start:
+        threading.Thread(target=_check, daemon=True).start()
+    return snapshot

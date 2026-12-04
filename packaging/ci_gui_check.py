@@ -82,7 +82,7 @@ def main():
                 return 0 if frames else fail("sweep returned no frames", "")
             time.sleep(1)
         out.seek(0)
-        last = {k: s.get(k) for k in ("model", "job", "inbox") if k in s}
+        last = {k: s.get(k) for k in ("model", "job", "inbox", "served") if k in s}
         return fail(f"the window did not load/simulate the example in 300 s; last state {last}",
                     out.read())
     finally:

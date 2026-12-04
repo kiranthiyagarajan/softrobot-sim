@@ -23,6 +23,7 @@ APP="dist/SoftRobot Sim.app"
 codesign --force --deep --sign - "$APP"          # one consistent ad-hoc signature for the whole bundle
 codesign --verify --deep --strict "$APP"
 
+export SOFTROBOT_SIM_HOME="$PWD/build/smoke_home"     # keep the smoke test out of the real workspace
 echo "Smoke test ..."
 rm -rf build/smoke
 "$APP/Contents/MacOS/SoftRobotSim" simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out build/smoke

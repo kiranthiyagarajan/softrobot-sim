@@ -330,7 +330,7 @@ class Session:
         from softrobot_sim import desktop
         return {"inbox": dict(self.inbox), "model": self.path,
                 "job": None if j is None else {"name": j.name, "state": j.state},
-                "pid": os.getpid(), "window": desktop.WINDOW_OPEN}
+                "pid": os.getpid(), "window": desktop.WINDOW_OPEN, "platform": sys.platform}
 
     def import_file(self, src, source="watch", name=None):
         """Copy a file from outside the project into uploads/ (keeping its settings file) and announce it."""

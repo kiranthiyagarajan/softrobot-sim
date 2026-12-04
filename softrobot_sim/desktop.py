@@ -51,11 +51,15 @@ def open_window(url: str, debug: bool = False) -> None:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True     # reports / docs open in the browser
     win = webview.create_window(APP_NAME, url, width=1480, height=920, min_size=(1000, 640),
                                 background_color="#1f1f1f", text_select=True)
-    win.events.shown += lambda: _dark_title_bar(win)
+    def shown():
+        global WINDOW_OPEN
+        WINDOW_OPEN = True                     # on screen (not just created): what /api/ping reports
+        _dark_title_bar(win)
+
+    win.events.shown += shown
     storage = paths.WORK / "webview"
     storage.mkdir(parents=True, exist_ok=True)
     global WINDOW_OPEN
-    WINDOW_OPEN = True
     try:
         icon = LINUX_ICON if sys.platform.startswith("linux") else ICON     # Qt/GTK want a PNG
         webview.start(gui=gui, private_mode=False, storage_path=str(storage), debug=debug,
@@ -101,7 +105,7 @@ def integrate_linux_menu() -> None:
             "Type=Application",
             "Name=SoftRobot Sim",
             "Comment=Design analysis for 3-D printed soft robots",
-            f'Exec="{appimage}" %f',
+            f"Exec={_desktop_exec_arg(appimage)} %f",
             "Icon=softrobot-sim",
             "Terminal=false",
             "Categories=Science;Engineering;",
@@ -112,6 +116,13 @@ def integrate_linux_menu() -> None:
             f.write_text(entry, encoding="utf-8")
     except Exception:  # noqa - a menu entry is a convenience only
         pass
+
+
+def _desktop_exec_arg(path: str) -> str:
+    """`path` as one quoted argument of a .desktop file's Exec key (Desktop Entry spec): inside the
+    quotes escape " ` $ and backslash; then backslashes once more (string value) and % as %%."""
+    arg = "".join("\\" + c if c in '"`$\\' else c for c in path)
+    return '"' + arg.replace("\\", "\\\\").replace("%", "%%") + '"'
 
 
 def focus_window(pid) -> bool:
