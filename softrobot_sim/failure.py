@@ -104,6 +104,8 @@ class Assessment:
     local_strain_bot: np.ndarray = None
     stress_top: np.ndarray = None
     stress_bot: np.ndarray = None
+    fatigue_cycles: np.ndarray = None   # cycles to failure for 0 -> this load -> 0 cycling (fatigue.py)
+    fatigue_detail: list = None
 
     def max_util(self):
         out = {}
@@ -132,6 +134,14 @@ def evaluate(rod, sol, ctx: PrintContext) -> Assessment:
     util = {m: np.zeros(npts) for m in MODES}
     detail = {m: [""] * npts for m in MODES}
     eps_top = np.zeros(npts); eps_bot = np.zeros(npts)
+    from .fatigue import crack_growth_life, basquin_life, ENDURANCE
+    fcyc = np.full(npts, ENDURANCE)
+    fdet = [""] * npts
+
+    def fat(i, N, what):
+        if N < fcyc[i]:
+            fcyc[i] = N
+            fdet[i] = what
     sig_top = np.zeros(npts); sig_bot = np.zeros(npts)
 
     for i in range(npts):
@@ -172,11 +182,15 @@ def evaluate(rod, sol, ctx: PrintContext) -> Assessment:
                         else (e_l / mat.elong_break) * inplane_frac
                     if u > util["rupture"][i]:
                         util["rupture"][i] = u; detail["rupture"][i] = where
+                    if not soft:
+                        fat(i, basquin_life(u, mat.basquin_b, mat.fatigue_sf), where + " - stress-life (rupture)")
                 # layer separation
                 if nx2 > 1e-6:
                     u = max(s_lz / mat.strength_z, e_lz / mat.break_strain_z) * nx2
                     if u > util["layer_separation"][i]:
                         util["layer_separation"][i] = u; detail["layer_separation"][i] = where
+                    if not soft:
+                        fat(i, basquin_life(u, mat.basquin_b, mat.fatigue_sf), where + " - stress-life (layer separation)")
                 # tearing from defects (hyperelastic only)
                 if soft:
                     W = float(mat.energy(e_l))
@@ -188,6 +202,9 @@ def evaluate(rod, sol, ctx: PrintContext) -> Assessment:
                     T_z = 2 * kz * Wz * ctx.defect_interlayer_frac * ctx.layer_height
                     u_z = T_z / (mat.tear_energy * mat.kz_tear) * nx2
                     u = max(u_in, u_z)
+                    fat(i, crack_growth_life(u_in, ctx.defect_inplane, mat), where + " - surface crack growth")
+                    fat(i, crack_growth_life(u_z, ctx.defect_interlayer_frac * ctx.layer_height, mat),
+                        where + " - interlayer crack growth")
                     if u > util["tearing"][i]:
                         util["tearing"][i] = u
                         detail["tearing"][i] = where + (" - interlayer crack" if u_z >= u_in else " - surface crack")
@@ -196,6 +213,7 @@ def evaluate(rod, sol, ctx: PrintContext) -> Assessment:
                 if inter and mat is inter["soft"]:
                     sig_int = s_n * inter["Kt"]
                     u = sig_int / inter["bond_strength"]
+                    fat(i, basquin_life(u, -0.08), f"{inter['key']} interface at {el.kind} ({side}) - bond stress-life")
                     if u > util["debond"][i]:
                         util["debond"][i] = u
                         detail["debond"][i] = f"{inter['key']} interface at {el.kind} ({side})"
@@ -225,4 +243,4 @@ def evaluate(rod, sol, ctx: PrintContext) -> Assessment:
 
     return Assessment(util=util, detail=detail, s_mid=sol.s_mid,
                       local_strain_top=eps_top, local_strain_bot=eps_bot,
-                      stress_top=sig_top, stress_bot=sig_bot)
+                      stress_top=sig_top, stress_bot=sig_bot, fatigue_cycles=fcyc, fatigue_detail=fdet)

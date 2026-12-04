@@ -14,6 +14,14 @@
 # tear_energy             : critical tearing energy (in-plane) [N/mm]; kz_tear = interlayer ratio
 # layer_Kt                : micro-notch factor of layer valleys on printed side walls
 #
+# Time-dependent behaviour (defaults in softrobot_sim/materials.py; PLACEHOLDERS - calibrate):
+# creep_C          creep growth per decade of hold time, log-time law, from t_ref = 10 s
+#                  (TPU default 0.06: about +14 % deflection after 1 h, +22 % after 1 day)
+# fatigue_B, fatigue_beta, fatigue_threshold
+#                  Lake-Thomas crack growth for TPU: dc/dN = B (T/T_c)^beta above T0 = threshold*T_c
+# basquin_b, fatigue_sf
+#                  stress-life law for PLA/PETG, bonds and anchors: S_a = sf*S_static*(2N)^b
+#
 # Datasheet cross-check (see docs/VALIDATION.md, "D"):
 #   Bambu TPU 95A HF TDS: E 9.8 (XY) / 7.4 (Z) MPa, tensile strength 27.3 (XY) / 22.3 (Z) MPa,
 #     elongation > 650 %.  Z/XY strength = 0.82 (library kz_strength 0.75 is conservative).
@@ -130,6 +138,8 @@ kz_tear = 0.5
 
 [material.PLA]
 family = "PLA"
+creep_C = 0.01
+basquin_b = -0.09
 model = "elastoplastic"
 density = 1240
 E = 3000.0
@@ -145,6 +155,8 @@ layer_Kt = 1.3
 
 [material.PETG]
 family = "PETG"
+creep_C = 0.01
+basquin_b = -0.09
 model = "elastoplastic"
 density = 1270
 E = 2000.0

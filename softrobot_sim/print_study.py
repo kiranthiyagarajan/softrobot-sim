@@ -48,6 +48,8 @@ def _evaluate(pm, max_load, steps, target_angle):
         k, v = min(fails, key=lambda kv: kv[1]["load"])
         out["first_failure"] = {"mode": k, "label": v["label"], "load": v["load"], "angle": v["angle"]}
     out["load_for_target"] = interp_load_for_angle(sw, target_angle) if target_angle else None
+    from .fatigue import life_curve
+    out["cycles"] = [c["cycles"] for c in life_curve(sw.steps)]
     out["angle_at_half"] = float(np.interp(0.5 * max_load, sw.loads, sw.angles)) if sw.loads[-1] >= 0.5 * max_load \
         else None
     try:

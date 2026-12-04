@@ -303,3 +303,80 @@ def fit_failure(input_path, failure_load, mode, tag, config=None, verbose=True):
         print(note)
         print(f"-> use material '{name}' in your config")
     return name
+
+
+# ================================================================== creep (hold test) and fatigue
+def _held_solver(kind, model, study, load):
+    if kind == "tdcr3d":
+        act = model.actuation(load)
+        return model.rod, (lambda: model.solve(act))
+    if kind == "parametric_tdcr":
+        return model.rod, (lambda: model.rod.solve(model.load_case(load)))
+    return model.rod, (lambda: model.rod.solve(study.load_case(load)))
+
+
+def fit_creep(input_path, data_csv, load, tag, config=None, verbose=True):
+    """Fit creep_C of the soft material to a hold test: constant load, tip angle vs time.
+    CSV columns: time_s, angle_deg (the first row should be the reading ~10 s after loading)."""
+    from .loader import build
+    from .creep import fit_creep_C
+    rows = read_csv(data_csv)
+    t = _col(rows, "time_s", "time", "t_s")
+    ang = _col(rows, "angle_deg", "tip_angle_deg", "angle")
+    if t is None or ang is None or len(t) < 3:
+        raise ValueError("creep CSV needs columns time_s, angle_deg and at least 3 rows")
+    o = np.argsort(t)
+    t, ang = t[o], np.abs(ang[o])
+    kind, model, study, cfg = build(input_path, config, verbose=False)
+    mat = model.planar.mat if kind == "tdcr3d" else (model.soft if hasattr(model, "soft") else model.mat)
+    rod, solve = _held_solver(kind, model, study, load)
+    C, rms = fit_creep_C(rod, solve, list(t), list(ang), base_material=mat.name)
+    name = derived_name(mat.name, tag)
+    note = (f"creep hold test on {Path(input_path).name} at {load:g} ({Path(data_csv).name}, "
+            f"{t[0]:g}-{t[-1]:g} s): creep_C {C:.4f} per decade, drift RMS {100 * rms:.1f} %")
+    save_material(name, mat.name.split("@")[0], {"creep_C": round(C, 5), "creep_t_ref": float(t[0])}, note)
+    if verbose:
+        print(note)
+        print(f"-> use material '{name}' in your config")
+    return {"material": name, "creep_C": C, "rms": rms}
+
+
+def fit_fatigue(input_path, load, cycles, tag, config=None, verbose=True):
+    """A printed robot cycled 0 -> load failed after `cycles`: scale the fatigue coefficient of the
+    material at the predicted weakest location so that the predicted life matches."""
+    from .loader import build
+    from .fatigue import assessment_life
+    kind, model, study, cfg = build(input_path, config, verbose=False)
+    if kind == "tdcr3d":
+        sw = model.sweep_result(F_max=load, steps=8)
+    else:
+        sw = model.sweep(F_max=load, steps=8) if kind == "parametric_tdcr" else study.sweep(max_load=load, steps=8)
+    if sw.loads[-1] < load - 1e-9:
+        raise RuntimeError("model did not reach the load (no equilibrium) - calibrate stiffness first")
+    N_pred, s, where = assessment_life(sw.steps[-1].assess)
+    if N_pred <= 0:
+        raise ValueError("the model predicts static failure at this load - calibrate strength with "
+                         "`calibrate.py failure` first")
+    if N_pred >= 1e11:
+        raise ValueError("the model predicts no fatigue damage at this load (below the crack-growth threshold); "
+                         "lower fatigue_threshold of the material by hand")
+    pm = model.planar if kind == "tdcr3d" else model
+    cands = list(pm.tool_mat.values()) if hasattr(pm, "tool_mat") else \
+        [m for m in (pm.mat, getattr(pm, "disk_mat", None)) if m is not None]
+    mat = next((m for m in sorted(cands, key=lambda m: -len(m.name)) if m.name in where), None)
+    if mat is None or "interface" in where or where.startswith("anchor"):
+        raise ValueError(f"weakest location is '{where}': only material fatigue (crack growth in TPU, "
+                         "stress-life of PLA/PETG) can be calibrated from cycles")
+    ratio = N_pred / float(cycles)
+    if "crack growth" in where:
+        fields = {"fatigue_B": round(mat.fatigue_B * ratio, 6)}          # N ~ 1/B
+    else:
+        fields = {"fatigue_sf": round(mat.fatigue_sf * (float(cycles) / N_pred) ** (-mat.basquin_b), 5)}
+    name = derived_name(mat.name, tag)
+    note = (f"fatigue of {Path(input_path).name}: failed after {cycles:g} cycles at {load:g}, model predicted "
+            f"{N_pred:.3g} ({where}); " + ", ".join(f"{k} {getattr(mat, k):.3g}->{v:.3g}" for k, v in fields.items()))
+    save_material(name, mat.name.split("@")[0], fields, note)
+    if verbose:
+        print(note)
+        print(f"-> use material '{name}' in your config")
+    return {"material": name, **fields, "predicted": N_pred, "where": where}

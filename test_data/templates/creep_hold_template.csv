@@ -1,0 +1,7 @@
+# Hold test: apply a constant load (same clamp as the settings), read the tip angle at the times below.
+# First row about 10 s after the load is applied. Keep the load constant (hanging weight is best).
+time_s,angle_deg
+10,
+60,
+600,
+3600,

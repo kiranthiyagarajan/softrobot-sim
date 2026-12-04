@@ -38,9 +38,10 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator
 
 PKG_DIR = Path(__file__).resolve().parent
-DATA_DIR = PKG_DIR.parent / "data"
-LIB_FILE = DATA_DIR / "materials.toml"
-USER_LIB_FILE = DATA_DIR / "materials_user.toml"
+from . import paths as _paths
+DATA_DIR = _paths.DATA
+LIB_FILE = _paths.LIB_FILE
+USER_LIB_FILE = _paths.USER_LIB_FILE          # calibrated materials (writable workspace)
 
 G_ACCEL = 9.81  # m/s^2
 
@@ -78,6 +79,15 @@ class Material:
     tear_energy: float = 80.0        # N/mm (= kJ/m^2), critical tearing energy, in-plane
     kz_tear: float = 0.5
     layer_Kt: float = 1.3
+    # time-dependent behaviour (placeholders until calibrated, see docs/TEST_PROCEDURE.md)
+    creep_C: float = 0.06            # creep strain growth per decade of hold time (log-time creep law)
+    creep_tau: float = 1.0           # s, onset time of the log-time creep law
+    creep_t_ref: float = 10.0        # s, hold time at which the quasi-static curve applies (test reading)
+    fatigue_B: float = 0.3           # mm/cycle crack growth at T = T_c (Lake-Thomas: dc/dN = B (T/T_c)^beta)
+    fatigue_beta: float = 3.0        # crack-growth exponent
+    fatigue_threshold: float = 0.002  # T0 / T_c: no crack growth below this tearing-energy ratio
+    basquin_b: float = -0.10         # stress-life exponent (rigid plastics, bonds, anchors)
+    fatigue_sf: float = 1.0          # fatigue strength coefficient / static strength
     modulus_scale: float = 1.0
     shore: str = ""
     source: str = "library default (typical datasheet range) - calibrate with your prints"

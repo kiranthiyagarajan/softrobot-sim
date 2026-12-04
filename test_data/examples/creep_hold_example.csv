@@ -1,0 +1,8 @@
+# EXAMPLE synthetic hold test of designs/tdcr_notched_tpu95.toml at 18 N, generated with creep_C = 0.10
+time_s,angle_deg
+10,179.51
+60,191.13
+300,201.93
+600,206.60
+1800,213.98
+3600,218.63
