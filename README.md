@@ -4,9 +4,11 @@
 
 Open your **sliced print file** and see how the robot will bend, where stress concentrates, and when it
 will fail by layer-line separation, tearing, rupture or TPU↔PLA/PETG debonding. It also reports the
-force or pressure needed for a bend angle and the maximum usable angle. It works for any TPU grade and
-for TPU + PLA/PETG multi-material prints. Measurements from your own test prints calibrate the material
-models.
+force or pressure needed for a bend angle, the maximum usable angle, how many actuation cycles it
+survives and how far it creeps under a held load. It handles multi-segment robots bending in 3-D, maps
+their workspace, and can work backwards from the behaviour you need to the geometry or print settings
+that achieve it. It works for any TPU grade and for TPU + PLA/PETG multi-material prints. Measurements
+from your own test prints calibrate the material models.
 
 ![SoftRobot Sim showing a notched TPU 95A TDCR bending under tendon load](docs/img/ui_tdcr.jpg)
 
@@ -25,34 +27,56 @@ simulates the part **as printed**.
   - Hyperelastic TPU and elastoplastic PLA/PETG.
   - Tendon loads with capstan friction, chamber pressure, tip loads and gravity.
   - Notch, disk and PneuNet gap closure.
+- **3-D and multi-segment robots:** spatial rod with torsion, 2–4 tendons per segment at any angle,
+  segments that end part-way along the robot, antagonistic pretension, out-of-plane loads and payloads.
+  **Workspace and payload maps** show every reachable tip position, how close each pose is to failing,
+  and the tip stiffness with a payload.
+- **Fatigue and creep:** cycles to failure for repeated actuation (crack growth from print defects for
+  TPU, stress–life for PLA/PETG, bonds and anchors), and the extra bending after holding a load for
+  10 s to 1 week (log-time creep). Both can be calibrated from a test print.
+- **Inverse design:** give a target angle, maximum force, minimum stiffness, safety factor and fatigue
+  life; it searches notch depth / pitch / width, disk pitch, backbone size and tendon offset (parametric
+  designs) or infill pattern, infill % and wall count (sliced parts), and writes the best design.
+- **Slicer integration:** a post-processing hook for OrcaSlicer, Bambu Studio and PrusaSlicer sends
+  every sliced file to the app, which simulates it straight away (or watch an export folder).
 - **Failure checks:** layer-line separation, tear growth, rupture, interlayer shear, multi-material
   debond, tendon cutting, anchor pull-through, and pneumatic wall/corner failure. Each comes with
   utilisation maps, stress concentrations (Kt from the measured profile) and the governing limit.
 - **Calibration from test prints:** bend tests (stiffness and friction), tensile coupons (XY/Z),
-  observed failures and bond coupons.
+  observed failures, bond coupons, creep hold tests and cycles to failure.
 - **Print-settings study:** compares infill patterns, infill % and wall loops without re-slicing.
 - **Desktop-style UI** (dark theme): 3-D viewport, cross-section inspector, plots, Markdown reports,
   STL export.
-- **Verified:** 25 analytic checks, two published printed-robot datasets, and an independent rod code
-  (see [Validation](#validation)).
+- **Verified:** 38 analytic checks (13 of them for the 3-D solver), two published printed-robot
+  datasets, and an independent rod code (see [Validation](#validation)).
 
-## Quick start
+## Install
 
-Requires Python 3.11+.
+Pick one:
+
+| | How | Start it |
+|---|---|---|
+| **Windows, no Python** | download `SoftRobotSim.exe` from the [Releases](https://github.com/kiranthiyagarajan/softrobot-sim/releases) page | double-click it |
+| **pip** (Python 3.11+) | `pip install softrobot-sim` (from PyPI once a release is published), or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` |
+| **source** (Python 3.11+) | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, then `pip install -r requirements.txt` | `python app.py` |
+
+Your browser opens `http://localhost:8765` (the UI loads three.js and Chart.js from a CDN, so it needs
+an internet connection). Click **Notched TDCR** on the start screen, or drop your own `.gcode.3mf` onto
+the left panel. With the exe or pip, your results, uploads and calibrated materials are kept in
+`%LOCALAPPDATA%\SoftRobotSim` (`~/.local/share/SoftRobotSim` on Linux/macOS).
+
+Command line (source checkout shown; the installed commands are `softrobot-simulate`,
+`softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook`, or `SoftRobotSim.exe simulate ...`):
 
 ```powershell
-git clone https://github.com/kiranthiyagarajan/softrobot-sim.git
-cd softrobot-sim
-python -m pip install -r requirements.txt
-python app.py
+python simulate.py examples/files/tdcr_tpu95.gcode.3mf                        # report in results/tdcr_tpu95/
+python simulate.py designs/tdcr3d_two_segment.toml --direction 30 --workspace   # 3-D robot + workspace map
+python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15
 ```
 
-Your browser opens `http://localhost:8765`. Click **Notched TDCR** on the start screen, or drop your own
-`.gcode.3mf` onto the left panel. Command-line use:
-
-```powershell
-python simulate.py examples/files/tdcr_tpu95.gcode.3mf     # writes results/tdcr_tpu95/report.md
-```
+Simulate every file you slice: add `softrobot-slicer-hook --launch` (or the source / exe command in
+[docs/USER_GUIDE.md](docs/USER_GUIDE.md#slicer-integration)) as a post-processing script in OrcaSlicer,
+Bambu Studio or PrusaSlicer.
 
 ## Validation
 
@@ -63,6 +87,7 @@ accuracy**.
 | Check | Against | Result |
 |---|---|---|
 | Rod solver and sections (25 cases) | exact / independent solutions | all pass, max error 0.033 % |
+| 3-D solver (13 cases): skew tendons, torsion, out-of-plane elastica, two segments, planar reduction | exact / independent solutions | all pass, max error 0.42 % |
 | **CoLI** printed TDCR (TPU 95A + PLA), from its sliced file | measured, Tang & Xiao 2026 | joint stiffness 3.29 vs 3.2 N/mm (**+3 %**); disks touch at **30.5° vs 30°** |
 | Printed NinjaFlex 85A cantilevers, large deflection | measured, Gallup et al. 2023 | tip-path error Z 0.007 / 0.020, between the authors' own FEA and beam models |
 | Same CoLI stiffness profile, up to 147° bend | PyElastica (independent Cosserat code) | tip angle within 0.3° (≤ 0.2 %) |
@@ -84,10 +109,14 @@ measured failures (none are published for printed TDCRs), so calibrate them with
 
 ## Limits of the model
 
-- Planar bending in one plane: no torsion or out-of-plane loads.
+- Sliced files and pneumatic actuators are simulated in their bending plane; the 3-D solver is used for
+  parametric multi-segment TDCR designs (`type = "tdcr3d"`).
 - Beam-section theory: local 3-D effects are handled with Kt and Neuber's rule, not resolved FE
   stresses. For a critical detail, a final FE check (FEBio, Abaqus) is still worthwhile.
-- Quasi-static: no viscoelastic creep, hysteresis or fatigue.
+- Quasi-static with time effects as corrections: creep (log-time law) and fatigue life are estimated,
+  but recovery, hysteresis and Mullins softening are not modelled. The fatigue and creep coefficients
+  are placeholders until calibrated with your prints.
+- Torsional stiffness of non-circular sections is an approximation (exact for round sections).
 - Contact after a gap closes is approximate.
 - Library materials are typical values. Treat absolute failure loads as indicative until calibrated;
   trends and locations are reliable earlier.
@@ -95,11 +124,16 @@ measured failures (none are published for printed TDCRs), so calibrate them with
 ## Repository layout
 
 ```
-app.py                desktop-style UI server (python app.py); front end in ui/
+app.py                desktop-style UI (python app.py); front end in ui/
 simulate.py           run a file or design from the command line
+design_opt.py         inverse design
 calibrate.py          fit materials to test-print data
-softrobot_sim/        readers (geometry/), voxel and part model, sections, rod solver,
-                      failure, pneumatic, print study, calibration, reports, UI backend
+tools/                slicer post-processing hook
+softrobot_sim/        readers (geometry/), voxel and part model, sections, planar and 3-D rod solvers,
+                      failure, fatigue, creep, pneumatic, print study, inverse design, calibration,
+                      reports, UI backend, CLI entry points (the root scripts are thin wrappers)
+packaging/            PyInstaller spec and Windows build script; pyproject.toml builds the pip package
+.github/workflows/    tests, wheel and .exe builds, releases
 data/materials.toml   material and interface library (materials_user.toml = your calibrations, git-ignored)
 designs/              parametric example designs
 examples/files/       sample sliced 3MF (TPU 95A), STL, 2-part 3MF (TPU 85A + PLA), CoLI sliced for the H2D

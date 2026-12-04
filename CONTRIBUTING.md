@@ -21,14 +21,20 @@ changes. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: it maps the pi
 Run the checks that cover what you changed:
 
 ```powershell
-python validation/verify_analytic.py          # solver/sections/materials; must stay 25/25 (~10 s)
+python validation/verify_analytic.py          # solver/sections/materials; must stay 38/38 (~1 min)
 python validation/validate_gallup.py          # printed TPU cantilevers (~5 s)
 python validation/validate_coli.py            # full sliced-file pipeline (~4 min)
 python simulate.py designs/tdcr_notched_tpu95.toml --quiet
 python simulate.py designs/pneunet_tpu85_pla.toml --quiet
+python simulate.py designs/tdcr3d_two_segment.toml --steps 6 --quiet --direction 30
 ```
 
-- **Mechanics changes** (`rod.py`, `section.py`, `materials.py`, `part_model.py`, `analysis.py`,
+The same checks (minus CoLI) run on GitHub Actions for every push and pull request
+(`.github/workflows/build.yml`). Code lives in `softrobot_sim/`; the root scripts are thin wrappers.
+Build paths from `softrobot_sim.paths` (never from `__file__`), so the pip package and the exe keep
+working.
+
+- **Mechanics changes** (`rod.py`, `rod3d.py`, `section.py`, `materials.py`, `part_model.py`, `analysis.py`,
   `failure.py`): the analytic suite must pass, and CoLI must stay within ±10 % stiffness and ±1° contact
   angle. If a validation number changes, update [docs/VALIDATION.md](docs/VALIDATION.md) in the same PR
   and say why it changed.

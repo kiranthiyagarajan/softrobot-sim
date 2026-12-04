@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "softrobot-sim"
+dynamic = ["version"]
+description = "Design analysis for 3-D printed TPU soft robots (tendon-driven and pneumatic) straight from the sliced file: bending, failure, fatigue, creep, 3-D multi-segment, inverse design."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "kiranthiyagarajan" }]
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "Pillow>=9.0"]
+keywords = ["soft robotics", "continuum robot", "TDCR", "TPU", "3D printing", "Cosserat rod", "FDM", "simulation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+step = ["gmsh"]
+
+[project.urls]
+Homepage = "https://github.com/kiranthiyagarajan/softrobot-sim"
+Documentation = "https://github.com/kiranthiyagarajan/softrobot-sim/blob/main/docs/USER_GUIDE.md"
+
+[project.scripts]
+softrobot-sim = "softrobot_sim.webapp:main"
+softrobot-simulate = "softrobot_sim.cli_simulate:main"
+softrobot-calibrate = "softrobot_sim.cli_calibrate:main"
+softrobot-design = "softrobot_sim.cli_design:main"
+softrobot-slicer-hook = "softrobot_sim.slicer_hook:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "softrobot_sim.__version__" }
+
+# The UI, material library, docs, validation results, designs and examples live at the top of the
+# repository (so `python app.py` works from a checkout). In the wheel they are installed under
+# softrobot_sim/_res/, where softrobot_sim/paths.py finds them.
+[tool.setuptools]
+include-package-data = false
+packages = [
+    "softrobot_sim",
+    "softrobot_sim.geometry",
+    "softrobot_sim._res.ui",
+    "softrobot_sim._res.data",
+    "softrobot_sim._res.docs",
+    "softrobot_sim._res.validation",
+    "softrobot_sim._res.test_data",
+    "softrobot_sim._res.designs",
+    "softrobot_sim._res.examples",
+]
+
+[tool.setuptools.package-dir]
+"softrobot_sim._res.ui" = "ui"
+"softrobot_sim._res.data" = "data"
+"softrobot_sim._res.docs" = "docs"
+"softrobot_sim._res.validation" = "validation"
+"softrobot_sim._res.test_data" = "test_data"
+"softrobot_sim._res.designs" = "designs"
+"softrobot_sim._res.examples" = "examples"
+
+[tool.setuptools.package-data]
+"softrobot_sim._res.ui" = ["*.html", "*.js", "*.css", "*.svg", "*.png", "*.ico"]
+"softrobot_sim._res.data" = ["materials.toml"]
+"softrobot_sim._res.docs" = ["*.md", "img/*"]
+"softrobot_sim._res.validation" = ["*.json", "*.py", "coli/*", "gallup/*"]
+"softrobot_sim._res.test_data" = ["examples/*.csv", "templates/*.csv"]
+"softrobot_sim._res.designs" = ["*.toml"]
+"softrobot_sim._res.examples" = ["files/*.toml", "files/*.stl", "files/*.3mf", "files/tdcr_tpu95.gcode.3mf"]
+
+[tool.setuptools.exclude-package-data]
+# 26 MB: kept in the repository / GitHub release, not in the pip wheel
+"softrobot_sim._res.examples" = ["files/coli_tdcr_h2d.gcode.3mf"]

@@ -1,0 +1,46 @@
+# PyInstaller spec: one-file Windows executable  ->  dist/SoftRobotSim.exe
+#   pyinstaller --noconfirm --clean packaging/softrobot_sim.spec      (see packaging/build_windows.ps1)
+#
+# Double-click the exe to start the app in the browser. It also runs the other commands:
+#   SoftRobotSim.exe simulate designs/tdcr_notched_tpu95.toml
+#   SoftRobotSim.exe design designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15
+#   SoftRobotSim.exe hook <gcode> --launch          (slicer post-processing hook)
+# Writable files (results, uploads, calibrated materials, copies of designs/examples) go to
+# %LOCALAPPDATA%\SoftRobotSim.
+from pathlib import Path
+
+root = Path(SPECPATH).parent
+examples = [(str(p), "examples/files") for p in (root / "examples" / "files").iterdir()
+            if p.is_file() and p.name != "coli_tdcr_h2d.gcode.3mf"]          # 26 MB: download separately
+datas = [
+    (str(root / "ui"), "ui"),
+    (str(root / "data" / "materials.toml"), "data"),
+    (str(root / "docs"), "docs"),
+    (str(root / "validation"), "validation"),
+    (str(root / "test_data"), "test_data"),
+    (str(root / "designs"), "designs"),
+] + examples
+
+hidden = ["softrobot_sim.webapp", "softrobot_sim.cli_simulate", "softrobot_sim.cli_calibrate",
+          "softrobot_sim.cli_design", "softrobot_sim.slicer_hook", "matplotlib.backends.backend_agg"]
+
+a = Analysis(
+    [str(root / "packaging" / "exe_entry.py")],
+    pathex=[str(root)],
+    datas=datas,
+    hiddenimports=hidden,
+    excludes=["tkinter", "PyQt5", "PyQt6", "PySide2", "PySide6", "IPython", "pytest"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name="SoftRobotSim",
+    console=True,            # the console window shows the log; close it to stop the app
+    upx=False,
+    runtime_tmpdir=None,
+)

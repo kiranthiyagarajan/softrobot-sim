@@ -23,3 +23,9 @@ Thumbs.db
 
 # local Claude Code config
 .claude/
+
+# packaging output
+dist/
+build/
+*.spec.bak
+slicer_hook.log

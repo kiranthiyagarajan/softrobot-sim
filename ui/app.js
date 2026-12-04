@@ -241,6 +241,16 @@ function buildScene(info) {
     V.knot = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 12), new THREE.MeshStandardMaterial({ color: 0xffc857, roughness: 0.5 }));
     V.root.add(V.tendon, V.knot);
   }
+  V.tendons3d = null;
+  if (info.is3d) {
+    const cols = [0xffc857, 0x4cc9f0, 0xf72585, 0x90be6d];
+    V.tendons3d = info.tendons3d.map(T => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs.length * 3), 3));
+      const ln = new THREE.Line(g, new THREE.LineBasicMaterial({ color: cols[T.seg % cols.length] }));
+      ln.frustumCulled = false; V.root.add(ln); return ln;
+    });
+  }
   // clamp, ghost envelope, section plane
   const th0 = info.base_angle * Math.PI / 180, c0 = Math.cos(th0), s0 = Math.sin(th0);
   const cl = info.clamp_length > 0 ? info.clamp_length : 6;
@@ -276,6 +286,15 @@ function straightFrame(info) {
   const f = { x: new Float32Array(n), y: new Float32Array(n), th: new Float32Array(n).fill(th0),
               e0: new Float32Array(n), k: new Float32Array(n), u: new Float32Array(n), m: new Int16Array(n).fill(-1), tf: new Float32Array(n) };
   for (let i = 0; i < n; i++) { f.x[i] = V.segMid[i] * Math.cos(th0); f.y[i] = V.segMid[i] * Math.sin(th0); }
+  if (info.is3d) {
+    // full pose: r (3n) and frame R (9n, columns d1 d2 d3) - straight along the base frame
+    const R0 = info.R0;
+    f.r = new Float32Array(3 * n); f.R = new Float32Array(9 * n); f.k1 = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      for (let c = 0; c < 3; c++) f.r[3 * i + c] = V.segMid[i] * R0[6 + c];
+      f.R.set(R0, 9 * i);
+    }
+  }
   return f;
 }
 function prepFrames(sw) {
@@ -283,6 +302,7 @@ function prepFrames(sw) {
     x: Float32Array.from(fr.x), y: Float32Array.from(fr.y), th: Float32Array.from(fr.th),
     e0: Float32Array.from(fr.e0), k: Float32Array.from(fr.k), u: Float32Array.from(fr.u.map(v => v ?? 0)),
     m: Int16Array.from(fr.m), tf: Float32Array.from(fr.tf), raw: fr,
+    ...(fr.r ? { r: Float32Array.from(fr.r), R: Float32Array.from(fr.R), k1: Float32Array.from(fr.k1) } : {}),
   }));
 }
 function lerpFrame(t) {
@@ -291,10 +311,11 @@ function lerpFrame(t) {
   const i0 = Math.max(0, Math.min(F.length - 1, Math.floor(t))), i1 = Math.min(F.length - 1, i0 + 1), a = t - i0;
   if (a < 1e-4 || i0 === i1) return F[i0];
   const A = F[i0], B = F[i1], n = A.x.length;
-  const o = V._lf && V._lf.x.length === n ? V._lf : (V._lf = { x: new Float32Array(n), y: new Float32Array(n), th: new Float32Array(n), e0: new Float32Array(n), k: new Float32Array(n), u: new Float32Array(n), m: null, tf: new Float32Array(n) });
-  for (const key of ["x", "y", "th", "e0", "k", "u", "tf"]) {
+  const o = V._lf && V._lf.x.length === n && !!V._lf.r === !!A.r ? V._lf : (V._lf = { x: new Float32Array(n), y: new Float32Array(n), th: new Float32Array(n), e0: new Float32Array(n), k: new Float32Array(n), u: new Float32Array(n), m: null, tf: new Float32Array(n),
+    ...(A.r ? { r: new Float32Array(3 * n), R: new Float32Array(9 * n), k1: new Float32Array(n) } : {}) });
+  for (const key of (A.r ? ["x", "y", "th", "e0", "k", "u", "tf", "r", "R", "k1"] : ["x", "y", "th", "e0", "k", "u", "tf"])) {
     const p = A[key], q = B[key], r = o[key];
-    for (let i = 0; i < n; i++) r[i] = p[i] + (q[i] - p[i]) * a;
+    for (let i = 0; i < p.length; i++) r[i] = p[i] + (q[i] - p[i]) * a;
   }
   o.m = (a < 0.5 ? A : B).m;
   return o;
@@ -314,6 +335,38 @@ function segColor(f, k, mats) {
   }
 }
 
+// instance matrix of a box at segment k spanning y0..y1, z0..z1 of the section, axial length lx
+function placeBox(M, o, f, k, y0, y1, z0, z1, lx, shrink) {
+  const ly = (y1 - y0) * shrink, lz = (z1 - z0) * shrink, yc = 0.5 * (y0 + y1), zc = 0.5 * (z0 + z1);
+  if (f.R) {
+    const R = f.R, b = 9 * k, r = f.r;
+    // columns: d3 * lx, d1 * ly, d2 * lz ; translation r + d1 yc + d2 zc
+    M[o] = R[b + 6] * lx; M[o + 1] = R[b + 7] * lx; M[o + 2] = R[b + 8] * lx; M[o + 3] = 0;
+    M[o + 4] = R[b] * ly; M[o + 5] = R[b + 1] * ly; M[o + 6] = R[b + 2] * ly; M[o + 7] = 0;
+    M[o + 8] = R[b + 3] * lz; M[o + 9] = R[b + 4] * lz; M[o + 10] = R[b + 5] * lz; M[o + 11] = 0;
+    M[o + 12] = r[3 * k] + R[b] * yc + R[b + 3] * zc;
+    M[o + 13] = r[3 * k + 1] + R[b + 1] * yc + R[b + 4] * zc;
+    M[o + 14] = r[3 * k + 2] + R[b + 2] * yc + R[b + 5] * zc; M[o + 15] = 1;
+    return;
+  }
+  const th = f.th[k], c = Math.cos(th), s = Math.sin(th);
+  M[o] = c * lx; M[o + 1] = s * lx; M[o + 2] = 0; M[o + 3] = 0;
+  M[o + 4] = -s * ly; M[o + 5] = c * ly; M[o + 6] = 0; M[o + 7] = 0;
+  M[o + 8] = 0; M[o + 9] = 0; M[o + 10] = lz; M[o + 11] = 0;
+  M[o + 12] = f.x[k] - s * yc; M[o + 13] = f.y[k] + c * yc; M[o + 14] = zc; M[o + 15] = 1;
+}
+// point at section offset (y, z) of segment k, axial offset h from the segment centre
+function sectionPoint(f, k, y, z, h = 0) {
+  if (f.R) {
+    const R = f.R, b = 9 * k, r = f.r;
+    return [r[3 * k] + R[b] * y + R[b + 3] * z + R[b + 6] * h, r[3 * k + 1] + R[b + 1] * y + R[b + 4] * z + R[b + 7] * h,
+            r[3 * k + 2] + R[b + 2] * y + R[b + 5] * z + R[b + 8] * h];
+  }
+  const c = Math.cos(f.th[k]), s = Math.sin(f.th[k]);
+  return [f.x[k] - s * y + c * h, f.y[k] + c * y + s * h, z];
+}
+function fibreStrain(f, k, y, z) { return f.e0[k] - f.k[k] * y + (f.k1 ? f.k1[k] * z : 0); }
+
 function updateMeshes(f) {
   if (!V.solid) return;
   const info = S.model, D = V.solidData, n = D.length / 6;
@@ -326,14 +379,9 @@ function updateMeshes(f) {
   }
   for (let i = 0; i < n; i++) {
     const k = D[i * 6], y0 = D[i * 6 + 1], y1 = D[i * 6 + 2], z0 = D[i * 6 + 3], z1 = D[i * 6 + 4], mat = D[i * 6 + 5];
-    const th = f.th[k], c = Math.cos(th), s = Math.sin(th);
-    const yc = 0.5 * (y0 + y1), e = f.e0[k] - f.k[k] * yc;
-    const lx = V.segLen[k] * Math.max(0.05, 1 + e) * 1.015, ly = y1 - y0, lz = z1 - z0;
-    const o = i * 16;
-    M[o] = c * lx; M[o + 1] = s * lx; M[o + 2] = 0; M[o + 3] = 0;
-    M[o + 4] = -s * ly; M[o + 5] = c * ly; M[o + 6] = 0; M[o + 7] = 0;
-    M[o + 8] = 0; M[o + 9] = 0; M[o + 10] = lz; M[o + 11] = 0;
-    M[o + 12] = f.x[k] - s * yc; M[o + 13] = f.y[k] + c * yc; M[o + 14] = 0.5 * (z0 + z1); M[o + 15] = 1;
+    const e = fibreStrain(f, k, 0.5 * (y0 + y1), 0.5 * (z0 + z1));
+    const lx = V.segLen[k] * Math.max(0.05, 1 + e) * 1.015;
+    placeBox(M, i * 16, f, k, y0, y1, z0, z1, lx, 1.0);
     if (C) {
       let col;
       if (S.colorMode === "strain") col = ramp(DIV_RGB, e / emax);
@@ -350,15 +398,22 @@ function updateMeshes(f) {
   const Dc = V.cavData, nc = Dc.length / 6, Mc = V.cav.instanceMatrix.array;
   for (let i = 0; i < nc; i++) {
     const k = Dc[i * 6], y0 = Dc[i * 6 + 1], y1 = Dc[i * 6 + 2], z0 = Dc[i * 6 + 3], z1 = Dc[i * 6 + 4];
-    const th = f.th[k], c = Math.cos(th), s = Math.sin(th), yc = 0.5 * (y0 + y1);
-    const e = f.e0[k] - f.k[k] * yc, lx = V.segLen[k] * Math.max(0.05, 1 + e) * 1.01, ly = (y1 - y0) * 0.98, lz = (z1 - z0) * 0.98;
-    const o = i * 16;
-    Mc[o] = c * lx; Mc[o + 1] = s * lx; Mc[o + 2] = 0; Mc[o + 3] = 0;
-    Mc[o + 4] = -s * ly; Mc[o + 5] = c * ly; Mc[o + 6] = 0; Mc[o + 7] = 0;
-    Mc[o + 8] = 0; Mc[o + 9] = 0; Mc[o + 10] = lz; Mc[o + 11] = 0;
-    Mc[o + 12] = f.x[k] - s * yc; Mc[o + 13] = f.y[k] + c * yc; Mc[o + 14] = 0.5 * (z0 + z1); Mc[o + 15] = 1;
+    const e = fibreStrain(f, k, 0.5 * (y0 + y1), 0.5 * (z0 + z1)), lx = V.segLen[k] * Math.max(0.05, 1 + e) * 1.01;
+    placeBox(Mc, i * 16, f, k, y0, y1, z0, z1, lx, 0.98);
   }
   V.cav.instanceMatrix.needsUpdate = true;
+  // 3-D tendons: one polyline per tendon, coloured by segment
+  if (V.tendons3d) {
+    const tl = S.model.tendons3d;
+    V.tendons3d.forEach((ln, t) => {
+      const P = ln.geometry.attributes.position.array, T = tl[t];
+      let n = 0;
+      for (let k = 0; k < V.nSeg && V.segMid[k] <= T.s_end + 1e-6; k++) {
+        const q = sectionPoint(f, k, T.y, T.z); P[3 * n] = q[0]; P[3 * n + 1] = q[1]; P[3 * n + 2] = q[2]; n++;
+      }
+      ln.geometry.setDrawRange(0, n); ln.geometry.attributes.position.needsUpdate = true;
+    });
+  }
   // tendon
   if (V.tendon) {
     const P = V.tendon.geometry.attributes.position.array, ty = V.tendonY;
@@ -382,6 +437,15 @@ function updatePlane(f) {
   const k = S.sel, th = f.th[k], c = Math.cos(th), s = Math.sin(th);
   const b = V.bounds, W = b.ymax - b.ymin + 3, H = b.zmax - b.zmin + 3, yc = 0.5 * (b.ymin + b.ymax);
   const m = V.plane.matrix.elements;
+  if (f.R) {
+    const R = f.R, o = 9 * k, zc = 0.5 * (b.zmin + b.zmax), q = sectionPoint(f, k, yc, zc);
+    m[0] = R[o] * W; m[1] = R[o + 1] * W; m[2] = R[o + 2] * W; m[3] = 0;
+    m[4] = R[o + 3] * H; m[5] = R[o + 4] * H; m[6] = R[o + 5] * H; m[7] = 0;
+    m[8] = R[o + 6]; m[9] = R[o + 7]; m[10] = R[o + 8]; m[11] = 0;
+    m[12] = q[0]; m[13] = q[1]; m[14] = q[2]; m[15] = 1;
+    V.plane.matrixWorldNeedsUpdate = true; V.plane.visible = true;
+    return;
+  }
   m[0] = -s * W; m[1] = c * W; m[2] = 0; m[3] = 0;
   m[4] = 0; m[5] = 0; m[6] = H; m[7] = 0;
   m[8] = c; m[9] = s; m[10] = 0; m[11] = 0;
@@ -393,6 +457,14 @@ function updatePlane(f) {
 function currentFrame() { return S.frames.length ? lerpFrame(S.step) : V.straight; }
 
 function sceneBox() {
+  if (S.model && S.model.is3d) {
+    let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    const add = f => { for (let i = 0; i < f.r.length; i += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], f.r[i + c]); hi[c] = Math.max(hi[c], f.r[i + c]); } };
+    if (S.frames.length) S.frames.forEach(add); else if (V.straight) add(V.straight);
+    const pad = V.bounds ? Math.max(V.bounds.ymax - V.bounds.ymin, 4) : 5;
+    return { cx: (lo[0] + hi[0]) / 2, cy: (lo[1] + hi[1]) / 2, cz: (lo[2] + hi[2]) / 2,
+             r: Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + pad };
+  }
   const pts = [];
   const add = f => { for (let k = 0; k < f.x.length; k += Math.max(1, (f.x.length / 40) | 0)) pts.push([f.x[k], f.y[k]]); pts.push([f.x[f.x.length - 1], f.y[f.y.length - 1]]); };
   if (S.frames.length) { add(S.frames[0]); add(S.frames[S.frames.length - 1]); } else if (V.straight) add(V.straight);
@@ -404,12 +476,12 @@ function sceneBox() {
 function fitCamera(view, instant) {
   if (!S.model) return;
   const b = sceneBox(), d = b.r / Math.tan(V.camera.fov * Math.PI / 360) * 1.25;
-  const tgt = new THREE.Vector3(b.cx, b.cy, 0);
+  const cz = b.cz || 0, tgt = new THREE.Vector3(b.cx, b.cy, cz);
   let pos;
-  if (view === "front") pos = new THREE.Vector3(b.cx, b.cy, d);
-  else if (view === "side") pos = new THREE.Vector3(b.cx + d, b.cy, 0.001);
-  else if (view === "top") pos = new THREE.Vector3(b.cx, b.cy + d, 0.001);
-  else pos = new THREE.Vector3(b.cx + d * 0.55, b.cy + d * 0.35, d * 0.8);
+  if (view === "front") pos = new THREE.Vector3(b.cx, b.cy, cz + d);
+  else if (view === "side") pos = new THREE.Vector3(b.cx + d, b.cy, cz + 0.001);
+  else if (view === "top") pos = new THREE.Vector3(b.cx, b.cy + d, cz + 0.001);
+  else pos = new THREE.Vector3(b.cx + d * 0.55, b.cy + d * 0.35, cz + d * 0.8);
   V.controls.target.copy(tgt);
   V.camera.position.copy(pos);
   V.camera.near = Math.max(0.05, d / 500); V.camera.far = d * 50; V.camera.updateProjectionMatrix();
@@ -446,6 +518,7 @@ function applyToggles() {
   if (V.axes) V.axes.visible = t.axes;
   if (V.ghost) V.ghost.visible = t.ghost;
   if (V.tendon) { V.tendon.visible = t.tendon; V.knot.visible = t.tendon; }
+  if (V.tendons3d) V.tendons3d.forEach(l => l.visible = t.tendon);
   if (V.cav) V.cav.visible = t.tendon;
   V.solidMat.transparent = t.xray; V.solidMat.opacity = t.xray ? 0.3 : 1; V.solidMat.depthWrite = !t.xray;
   V.solidMat.needsUpdate = true;
@@ -476,10 +549,17 @@ function updateLegend() {
       ([...used].map(mi => S.sweep.modes[mi]).map(m => `<div class="sw"><i style="background:${modeColor(m)}"></i>${esc(S.sweep.mode_labels[m])}</div>`).join("") || `<div class="muted">–</div>`);
   }
 }
+function fmtCycles(N) {
+  if (N === null || N === undefined) return "–";
+  if (N >= 0.99e12) return "no fatigue failure";
+  if (N < 1) return "fails on 1st cycle";
+  for (const [v, sfx] of [[1e9, "billion"], [1e6, "million"], [1e3, "thousand"]]) if (N >= v) return `${(N / v).toPrecision(3)} ${sfx}`;
+  return `${Math.round(N)} cycles`;
+}
 function nearestStep() { return Math.max(0, Math.min(S.frames.length - 1, Math.round(S.step))); }
 function updateStats() {
   if (!S.sweep) {
-    ["#stLoad", "#stAngle", "#stTip", "#stUtil", "#stStep"].forEach(s => $(s).textContent = "–");
+    ["#stLoad", "#stAngle", "#stTip", "#stUtil", "#stStep", "#stLife"].forEach(s => $(s).textContent = "–");
     return;
   }
   const t = S.step, F = S.sweep, i0 = Math.floor(t), i1 = Math.min(F.loads.length - 1, i0 + 1), a = t - i0;
@@ -487,7 +567,11 @@ function updateStats() {
   const i = nearestStep(), fr = S.frames[i].raw;
   $("#stLoad").textContent = `${fmt(load, F.unit === "kPa" ? 1 : 2)} ${F.unit}`;
   $("#stAngle").textContent = `${fmt(ang, 1)}°`;
-  $("#stTip").textContent = `${fmt(fr.tip[0], 1)}, ${fmt(fr.tip[1], 1)} mm`;
+  $("#stTip").textContent = fr.r ? `${fmt(fr.tip[0], 1)}, ${fmt(fr.tip[1], 1)}, ${fmt(fr.tip[2], 1)} mm`
+                                 : `${fmt(fr.tip[0], 1)}, ${fmt(fr.tip[1], 1)} mm`;
+  const cyc = (F.extra || {}).cycles;
+  $("#stLife").textContent = cyc ? fmtCycles(cyc[i]) : "–";
+  $("#stLife").title = cyc && F.extra.cycles_where ? F.extra.cycles_where[i] : "";
   const g = fr.gov;
   $("#stUtil").innerHTML = g && g[0] ? `<span style="color:${rgbCss(ramp(UTIL_RGB, g[1]))}">${fmt(g[1], 2)}</span>` : "0";
   $("#stUtil").title = g && g[0] ? F.mode_labels[g[0]] || g[0] : "";
@@ -554,6 +638,11 @@ function renderInspector() {
     const k = S.sel, e = m.elements[V.segElem[k]], f = currentFrame(), sec = S.section;
     const th = f.th[k] * 180 / Math.PI;
     let b = kv([["Feature", e.kind.replace(/\s*@.*/, ""), "txt"], ["Arc length s", `${fmt(V.segMid[k], 2)} mm`], ["Stress conc. Kt", fmt(e.Kt, 2)]]);
+    if (f.r) {
+      const q = sectionPoint(f, k, 0, 0), t = [f.R[9 * k + 6], f.R[9 * k + 7], f.R[9 * k + 8]];
+      b += `<div class="kv" style="margin-top:3px"><span>Position</span><div class="xyz"><span class="val x">${fmt(q[0], 2)}</span><span class="val y">${fmt(q[1], 2)}</span><span class="val z">${fmt(q[2], 2)}</span></div>
+            <span>Tangent</span><div class="xyz"><span class="val x">${fmt(t[0], 3)}</span><span class="val y">${fmt(t[1], 3)}</span><span class="val z">${fmt(t[2], 3)}</span></div></div>`;
+    } else
     b += `<div class="kv" style="margin-top:3px"><span>Position</span><div class="xyz"><span class="val x">${fmt(f.x[k], 2)}</span><span class="val y">${fmt(f.y[k], 2)}</span><span class="val z">0.00</span></div>
           <span>Orientation</span><div class="xyz"><span class="val x">0.0</span><span class="val y">0.0</span><span class="val z">${fmt(th, 1)}°</span></div></div>`;
     if (sec) {
@@ -561,7 +650,9 @@ function renderInspector() {
                ["Bend radius", Math.abs(sec.kappa) > 1e-6 ? `${fmt(1 / Math.abs(sec.kappa), 1)} mm` : "∞"],
                ["Axial force N", `${fmt(sec.N, 3)} N`], ["Moment M", `${fmt(sec.M, 2)} N·mm`],
                ...(sec.tendon_force !== null && m.type === "tdcr" ? [["Tendon tension", `${fmt(sec.tendon_force, 2)} N`]] : []),
-               ["Bending stiff. EI₀", `${fmt(sec.EI0, 0)} N·mm²`]]);
+               ["Bending stiff. EI₀", `${fmt(sec.EI0, 0)} N·mm²`],
+               ...(sec.psi !== null && sec.psi !== undefined ? [["Local bending axis", `${sec.psi}° (section shown rotated)`, "txt"]] : []),
+               ...(sec.cycles !== null && sec.cycles !== undefined ? [["Fatigue life here", fmtCycles(sec.cycles), "txt"]] : [])]);
     }
     h += comp("sel", "Selected section", b, `${fmt(V.segMid[k], 1)} mm`);
     if (sec) {
@@ -593,11 +684,20 @@ function renderInspector() {
                 ["Tip stiffness (0)", ex.k0 !== undefined ? `${fmt(ex.k0, 3)} N/mm` : "–"],
                 ["Tip stiffness (limit)", ex.k_lim !== undefined ? `${fmt(ex.k_lim, 3)} N/mm` : "–"]];
     if (ex.blocked_force !== undefined) kn.push(["Blocked tip force", `${fmt(ex.blocked_force, 2)} N`]);
+    if (ex.cycles) {
+      const half = gov ? sw.limits[gov].load * 0.5 : sw.loads[sw.loads.length - 1] * 0.5;
+      let j = 0; while (j < sw.loads.length - 1 && sw.loads[j + 1] <= half) j++;
+      kn.push([`Fatigue life at ${fmt(sw.loads[j], 1)} ${sw.unit}`, fmtCycles(ex.cycles[j]), "txt"]);
+    }
+    if (sw.is3d && sw.frames.length) {
+      const fl = sw.frames[sw.frames.length - 1];
+      kn.push(["Bend direction (end)", `${fmt(fl.bend_dir, 1)}°`], ["Twist at tip (end)", `${fmt(fl.twist, 2)}°`]);
+    }
     h += comp("limits", "Limits & key numbers", kv(kn) + `<div style="margin-top:6px">${lb}</div>`, gov ? esc(sw.limits[gov].label.split(" (")[0]) : "");
   }
   // model
   const mb = [["Name", m.name, "txt"], ["Robot type", m.type === "tdcr" ? "Tendon-driven (TDCR)" : "Pneumatic bending", "txt"],
-              ["Source", m.kind === "parametric_tdcr" ? "parametric design" : (m.source_kind || "part"), "txt"],
+              ["Source", m.kind === "parametric_tdcr" ? "parametric design" : m.kind === "tdcr3d" ? "3-D multi-segment design" : (m.source_kind || "part"), "txt"],
               ["Length", `${fmt(m.length, 1)} mm`], ["Print orientation", m.ctx.orientation, "txt"],
               ["Layer height", `${fmt(m.ctx.layer_height, 2)} mm`]];
   Object.entries(m.tool_mat || {}).forEach(([k, v]) => mb.push([/^\d+$/.test(k) ? `Extruder ${k}` : k, v, "txt"]));
@@ -882,7 +982,12 @@ async function loadModel(path, autoRun = true) {
 }
 function applyModel(info) {
   S.model = info; S.sweep = null; S.frames = []; S.step = 0; S.lastInt = -1; S.sel = null; S.selRegion = null; S.section = null; S.along = null; S.calib = null;
-  $("#modelChip").innerHTML = `<b>${esc(info.name)}</b> · ${info.type === "tdcr" ? "tendon-driven" : "pneumatic"} · ${fmt(info.length, 1)} mm`;
+  $("#modelChip").innerHTML = `<b>${esc(info.name)}</b> · ${info.is3d ? `3-D, ${info.segments3d.length} segment${info.segments3d.length > 1 ? "s" : ""}` : info.type === "tdcr" ? "tendon-driven" : "pneumatic"} · ${fmt(info.length, 1)} mm`;
+  $("#ctl3d").classList.toggle("hidden", !info.is3d);
+  if (info.is3d) {
+    $("#seg3d").innerHTML = `<option value="">all</option>` + info.segments3d.map((sg, j) => `<option value="${j}">${j + 1} (${fmt(sg.length, 0)} mm)</option>`).join("");
+    $("#pl3d").value = 0;
+  }
   $("#maxLoad").value = info.default_max; $("#nSteps").value = info.default_steps;
   $("#unitLbl").textContent = info.load_unit; $("#bendLoadH").textContent = info.type === "tdcr" ? "tendon force [N]" : "pressure [kPa]";
   $$(".fricrow").forEach(e => e.classList.toggle("hidden", info.type !== "tdcr"));
@@ -898,7 +1003,9 @@ async function runSweep() {
   if (!S.model) return;
   try {
     setPlaying(false);
-    const sw = await runJob("/api/run", { max_load: parseFloat($("#maxLoad").value) || null, steps: parseInt($("#nSteps").value) || null }, "Simulating load sweep…");
+    const opts = S.model.is3d ? { direction: parseFloat($("#dir3d").value) || 0, segment: $("#seg3d").value === "" ? null : parseInt($("#seg3d").value),
+                                  payload: parseFloat($("#pl3d").value) || 0 } : null;
+    const sw = await runJob("/api/run", { max_load: parseFloat($("#maxLoad").value) || null, steps: parseInt($("#nSteps").value) || null, opts }, "Simulating load sweep…");
     applySweep(sw);
     setStep(0); setPlaying(true);
   } catch (e) { toast(e.message); }
@@ -1082,7 +1189,35 @@ function initTestData() {
     $$(".tdnav button[data-td]").forEach(x => x.classList.toggle("active", x === b));
     $$(".tdpage").forEach(p => p.classList.toggle("active", p.dataset.tdp === b.dataset.td));
   });
-  ["bendTable", "tenTable", "bondTable"].forEach(t => addRow(t));
+  ["bendTable", "tenTable", "bondTable", "creepTable"].forEach(t => addRow(t));
+  $("#creepExample").onclick = async () => {
+    try {
+      importCsvInto("creepTable", await (await fetch("/test_data/examples/creep_hold_example.csv")).text());
+      $("#creepLoad").value = 18;
+      toast("Example: notched TDCR (designs/tdcr_notched_tpu95.toml) held at 18 N.", true);
+    } catch (e) { toast(e.message); }
+  };
+  $("#creepFit").onclick = async () => {
+    if (!S.model) return toast("Open the printed robot's file first.");
+    const rows = tableRows("creepTable"), load = parseFloat($("#creepLoad").value);
+    if (!(load > 0)) return toast("Enter the held load.");
+    if (rows.length < 3) return toast("Enter at least three (time, angle) readings.");
+    try {
+      const r = await runJob("/api/calibrate/creep", { rows, load, tag: $("#creepTag").value || "myprint" }, "Fitting creep rate…");
+      $("#creepRes").innerHTML = `Saved <b>${esc(r.material)}</b>: creep rate <b>${fmt(r.creep_C, 4)}</b> per decade (drift RMS ${fmt(100 * r.rms, 1)} %). Select it as material to use it.`;
+      loadMaterials();
+    } catch (e) { toast(e.message); }
+  };
+  $("#fatFit").onclick = async () => {
+    if (!S.model) return toast("Open the model of the robot that was cycled first.");
+    const load = parseFloat($("#fatLoad").value), cycles = parseFloat($("#fatCycles").value);
+    if (!(load > 0) || !(cycles > 0)) return toast("Enter the peak load and the cycles to failure.");
+    try {
+      const r = await runJob("/api/calibrate/fatigue", { load, cycles, tag: $("#fatTag").value || "myprint" }, "Calibrating fatigue…");
+      $("#fatRes").innerHTML = `Saved <b>${esc(r.material)}</b> (model predicted ${fmtCycles(r.predicted)} at ${esc(r.where)}). Select it as material to use it.`;
+      loadMaterials();
+    } catch (e) { toast(e.message); }
+  };
   $$("[data-addrow]").forEach(b => b.onclick = () => addRow(b.dataset.addrow));
   $$("[data-clear]").forEach(b => b.onclick = () => setTable(b.dataset.clear, []));
   let csvTarget = null;
@@ -1168,6 +1303,9 @@ function doAction(a) {
       try { const r = await runJob("/api/export_stl", {}, "Exporting STL…"); toast(`Exported: ${r.files.join(", ")}`, true); } catch (e) { toast(e.message); }
     })(); break;
     case "validation": showValidation(); break;
+    case "creep": showCreep(); break;
+    case "workspace": showWorkspace(); break;
+    case "design": showDesign(); break;
     case "keys": openModal("Keyboard & mouse", KEYS_HTML); break;
     case "docs": window.open("/docs/USER_GUIDE.md", "_blank"); break;
     case "about": openModal("About SoftRobot Sim", ABOUT_HTML); break;
@@ -1196,17 +1334,111 @@ const KEYS_HTML = `<table class="dtable keys">
   <tr><td><kbd>Esc</kbd></td><td>clear selection / close dialog</td></tr></table>`;
 const ABOUT_HTML = `<p><b>SoftRobot Sim</b> is a design-analysis tool for 3-D printed TPU continuum robots, both tendon-driven (TDCR) and pneumatic.
   It reads the sliced file, so infill, walls and multi-material regions are simulated as printed.</p>
-  <p class="muted">Model: planar extensible Cosserat rod with fibre sections, hyperelastic TPU and elastoplastic PLA/PETG. Tendons and pressure are follower loads, with capstan friction and
-  integrated gap-closure contact. Failure is checked as layer-line separation, tearing, rupture, TPU↔PLA debond, and chamber walls and corners.</p>
+  <p class="muted">Model: extensible Cosserat rod (planar, and spatial with torsion for multi-segment 3-D robots) with fibre sections, hyperelastic TPU and elastoplastic PLA/PETG. Tendons and pressure are follower loads, with capstan friction and
+  integrated gap-closure contact. Failure is checked as layer-line separation, tearing, rupture, TPU↔PLA debond, and chamber walls and corners. Fatigue life (crack growth / stress–life) and creep (log-time) are estimated; inverse design searches geometry or print settings for a target.</p>
   <p class="muted">Results are design estimates. Accuracy depends on the material values: calibrate them from a bend test of your own print. See <a href="#" data-act-link="validation">Validation &amp; accuracy</a>.</p>
   <p class="muted">Units: mm · N · MPa (pressure in kPa).</p>`;
+// ---------------------------------------------------------------- creep / workspace / inverse design dialogs
+function curLoad() {
+  if (!S.sweep) return null;
+  const i = nearestStep(); return S.sweep.loads[i];
+}
+function showCreep() {
+  if (!S.model) return toast("Open a model first.");
+  const unit = S.model.load_unit, L0 = curLoad() || S.model.default_max * 0.5;
+  openModal("Creep under a held load", `<p class="muted">TPU keeps bending while a load is held (viscoelastic creep). This re-solves the robot with the material softened to its state after each hold time (log-time law; rate <code>creep_C</code> per decade, a placeholder until you fit a hold test in Test-print data → Creep hold test).</p>
+    <div class="tdform" style="grid-template-columns:auto 1fr;max-width:340px"><label>Held load [${unit}]</label><input type="number" id="crLoad" step="any" value="${fmt(L0, 3)}"></div>
+    <div class="row-btns" style="margin:8px 0"><button class="btn primary" id="crRun">Simulate hold</button></div><div id="crOut"></div>`);
+  $("#crRun").onclick = async () => {
+    const load = parseFloat($("#crLoad").value);
+    if (!(load > 0)) return toast("Enter the held load.");
+    closeModal();
+    try {
+      const r = await runJob("/api/creep", { load }, "Simulating creep…");
+      openModal("Creep under a held load", `<p>Held at <b>${fmt(r.load, 3)} ${r.unit}</b>. Creep rates: ${r.materials.map(m => `${esc(m.name)} ${fmt(m.creep_C, 3)}/decade`).join(", ")}.</p>
+        <table class="dtable"><thead><tr><th>hold time</th><th>tip angle [°]</th><th>drift [°]</th><th>max util</th><th>governing</th></tr></thead><tbody>` +
+        r.rows.map(x => `<tr><td>${x.label}</td><td>${x.ok ? fmt(x.angle, 1) : "–"}</td><td>${x.drift_deg !== null ? "+" + fmt(x.drift_deg, 1) : "–"}</td><td>${x.util !== undefined ? fmt(x.util, 2) : "–"}</td><td>${esc(x.governing_label || "")}</td></tr>`).join("") +
+        `</tbody></table><p class="muted" style="margin-top:8px">Not modelled: recovery after unloading, loading/unloading hysteresis, first-cycle (Mullins) softening.</p>`);
+    } catch (e) { toast(e.message); }
+  };
+}
+function showWorkspace() {
+  if (!S.model || !S.model.is3d) return toast("The workspace map needs a 3-D / multi-segment design (e.g. designs/tdcr3d_two_segment.toml).", true);
+  openModal("Workspace & payload map", `<p class="muted">Random bending directions and forces for every segment (plus the extremes) are simulated. Every tip position is coloured by how close the robot is to failing. With a payload, each pose is solved again with the payload to map the tip stiffness.</p>
+    <div class="tdform" style="grid-template-columns:auto 1fr;max-width:340px"><label>Samples</label><input type="number" id="wsN" value="${S.model.samples_default}" min="10" max="2000">
+    <label>Payload [g]</label><input type="number" id="wsP" value="${S.model.payload_default}" min="0" step="5"></div>
+    <p class="muted">Roughly 1 s per pose (2 s with a payload): about ${fmt(S.model.samples_default * (S.model.payload_default ? 2 : 1) / 60, 1)} min for ${S.model.samples_default} poses.</p>
+    <div class="row-btns" style="margin:8px 0"><button class="btn primary" id="wsRun">Map workspace</button></div>`);
+  $("#wsRun").onclick = async () => {
+    const samples = parseInt($("#wsN").value), payload = parseFloat($("#wsP").value) || 0;
+    closeModal();
+    try {
+      const r = await runJob("/api/workspace", { samples, payload }, "Mapping workspace…");
+      const sm = r.summary;
+      openModal("Workspace & payload map", `<div class="kvgrid">` + kv([["Poses solved", `${sm.converged} / ${sm.samples}`], ["Without failure", `${sm.safe}`],
+          ["Reach (tip travel)", `${fmt(sm.reach_mm, 1)} mm`], ["x range", `${fmt(sm.x_range[0], 0)} … ${fmt(sm.x_range[1], 0)} mm`],
+          ["y range", `${fmt(sm.y_range[0], 0)} … ${fmt(sm.y_range[1], 0)} mm`], ["z range", `${fmt(sm.z_range[0], 0)} … ${fmt(sm.z_range[1], 0)} mm`],
+          ...(sm.stiffness_median !== undefined ? [[`Tip stiffness, ${fmt(sm.payload_g, 0)} g`, `${fmt(sm.stiffness_min, 3)} – ${fmt(sm.stiffness_max, 3)} N/mm (median ${fmt(sm.stiffness_median, 3)})`, "txt"],
+              ["Safe with payload", `${sm.safe_with_payload}`]] : [])]) + `</div>` +
+        (r.image ? `<img src="/${r.image}" style="width:100%;margin-top:8px;border-radius:6px">` : "") +
+        `<p class="muted">Data: <a href="/${r.json}" target="_blank">${esc(r.json)}</a></p>`);
+    } catch (e) { toast(e.message); }
+  };
+}
+function showDesign() {
+  if (!S.model) return toast("Open a model first.");
+  const mode = S.model.design_search;
+  if (!mode) return toast("Inverse design works on parametric TDCR designs (geometry) and opened parts (print settings).", true);
+  const unit = S.model.load_unit;
+  const geo = mode === "geometry";
+  openModal("Inverse design", `<p class="muted">${geo ? "Searches the geometry (notch depth / pitch / width, disk pitch, backbone size, tendon offset) within ±40 % of the current design." : "Searches the print settings (infill pattern × infill % × wall loops) with the virtual slicer."}
+    Every candidate is simulated with the full model, including failure checks, contact and fatigue.</p>
+    <div class="tdform" style="grid-template-columns:auto 1fr auto 1fr">
+      <label>Target angle [°]</label><input type="number" id="dTa" value="90">
+      <label>Max ${unit === "N" ? "force [N]" : "pressure [kPa]"}</label><input type="number" id="dMf" value="${S.model.default_max}" step="any">
+      <label>Safety factor</label><input type="number" id="dSf" value="1.5" step="0.1">
+      <label>Min stiffness [N/mm]</label><input type="number" id="dMs" step="any" placeholder="optional">
+      <label>Min fatigue cycles</label><input type="number" id="dMc" step="any" placeholder="optional, e.g. 1e5">
+      <label>Optimise for</label><select id="dObj"><option value="stiffness">stiffest</option><option value="force">least force</option><option value="mass">lightest</option><option value="safety">largest safety margin</option></select>
+      ${geo ? `<label>Simulations</label><input type="number" id="dBud" value="45" min="8" max="300">` :
+        `<label>Infill %</label><input type="text" id="dInf" value="10,20,35,60"><label>Walls</label><input type="text" id="dWal" value="1,2,3">
+         <label>Patterns</label><input type="text" id="dPat" value="grid,gyroid,honeycomb">`}
+    </div>
+    <div class="row-btns" style="margin:8px 0"><button class="btn primary" id="dRun">Find design</button></div>`);
+  $("#dRun").onclick = async () => {
+    const num = id => { const v = $(id) ? $(id).value.trim() : ""; return v === "" ? null : parseFloat(v); };
+    const body = { target_angle: num("#dTa"), max_force: num("#dMf"), safety_factor: num("#dSf"), min_stiffness: num("#dMs"),
+                   min_cycles: num("#dMc"), objective: $("#dObj").value };
+    if (geo) body.budget = parseInt($("#dBud").value) || 45;
+    else { body.infill = $("#dInf").value.split(",").map(Number).filter(x => x > 0); body.walls = $("#dWal").value.split(",").map(Number).filter(x => x > 0);
+           body.patterns = $("#dPat").value.split(",").map(x => x.trim()).filter(Boolean); }
+    closeModal();
+    try {
+      const r = await runJob("/api/design", body, "Searching designs…", st => { if (st.progress) setProgress(st.progress); });
+      const top = r.candidates.slice(0, 12);
+      const head = geo ? (r.variables || []).map(v => v.path.split(".").join(" ")) : ["settings"];
+      openModal("Inverse design – result", `<pre class="desc">${esc(r.summary.join("\n"))}</pre>` +
+        (r.file ? `<div class="row-btns" style="margin:6px 0"><button class="btn primary" id="dOpen">Open optimised design (${esc(r.file.split("/").pop())})</button></div>` : "") +
+        `<div class="tablebox" style="max-height:300px"><table class="dtable"><thead><tr><th></th>${head.map(h => `<th>${esc(h)}</th>`).join("")}<th>load for target</th><th>util</th><th>fatigue</th><th>k₀ [N/mm]</th><th>mass [g]</th><th>short of</th></tr></thead><tbody>` +
+        top.map(c => `<tr><td>${c.feasible ? '<span class="ok">✓</span>' : "–"}</td>${geo ? (r.variables || []).map(v => `<td>${fmt(c.params[v.path], 2)}</td>`).join("") : `<td>${esc(c.label)}</td>`}
+          <td>${c.load_for_target !== null && c.load_for_target !== undefined ? fmt(c.load_for_target, 3) : "–"}</td><td>${c.util_at_target !== undefined && c.util_at_target !== null ? fmt(c.util_at_target, 2) : "–"}</td>
+          <td>${c.cycles_at_target !== undefined && c.cycles_at_target !== null ? fmtCycles(c.cycles_at_target) : "–"}</td><td>${c.k0 ? fmt(c.k0, 4) : "–"}</td><td>${c.mass_g ? fmt(c.mass_g, 1) : "–"}</td>
+          <td class="muted" style="font-size:11px">${esc((c.reasons || []).join("; "))}</td></tr>`).join("") + `</tbody></table></div>`);
+      if ($("#dOpen")) $("#dOpen").onclick = async () => { closeModal(); await loadFiles(); loadModel(r.file); };
+    } catch (e) { toast(e.message); }
+  };
+}
 function openModal(title, html) {
   $("#modalTitle").textContent = title; $("#modalBody").innerHTML = html; $("#modal").classList.add("on");
   $$("[data-act-link]", $("#modalBody")).forEach(a => a.onclick = e => { e.preventDefault(); doAction(a.dataset.actLink); });
 }
 function closeModal() { $("#modal").classList.remove("on"); }
 function wireWelcome(root) {
-  $$("[data-quick]", root).forEach(b => b.onclick = () => { closeModal(); loadModel(b.dataset.quick); });
+  $$("[data-quick]", root).forEach(b => b.onclick = () => {
+    if (S.files && S.files.length && !S.files.some(f => f.path === b.dataset.quick))
+      return toast("This example is not included in this installation - get it from the GitHub repository (examples/files).", true);
+    closeModal(); loadModel(b.dataset.quick);
+  });
   $$("[data-act-link]", root).forEach(a => a.onclick = e => { e.preventDefault(); doAction(a.dataset.actLink); });
 }
 async function showValidation() {
@@ -1496,5 +1728,27 @@ async function boot() {
       if (sw && sw.frames) { applySweep(sw); setStep(sw.governing ? 0 : 0); }
     }
   } catch (e) { /* fresh session */ }
+  // slicer hook / watched folder / --open: new files arrive in the server's inbox
+  S.inboxSeen = 0;
+  try {
+    const pg = await api("/api/ping");
+    if (pg.inbox && pg.inbox.version && pg.inbox.path !== (S.model && S.model.path)) await takeInbox(pg.inbox);
+    else S.inboxSeen = pg.inbox ? pg.inbox.version : 0;
+  } catch (e) { /* older server */ }
+  setInterval(pollInbox, 2000);
+}
+async function takeInbox(ib) {
+  S.inboxSeen = ib.version;
+  logLine(`New file from ${ib.source}: ${ib.path}`);
+  toast(`New file from ${ib.source}: ${ib.path.split("/").pop()} – simulating`, true);
+  await loadFiles();
+  await loadModel(ib.path, true);
+}
+async function pollInbox() {
+  if (S.busy || document.hidden) return;
+  try {
+    const pg = await api("/api/ping");
+    if (pg.inbox && pg.inbox.version > S.inboxSeen) await takeInbox(pg.inbox);
+  } catch (e) { /* server stopped */ }
 }
 boot();

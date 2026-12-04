@@ -22,10 +22,12 @@ from .tdcr import TDCRModel
 from .geometry import parametric
 from .failure import MODE_LABEL, MODES
 
-ROOT = Path(__file__).resolve().parent.parent
-UPLOADS = ROOT / "uploads"
-DESIGN_DIRS = [ROOT / "designs"]
-FILE_DIRS = [ROOT / "examples" / "files", UPLOADS]
+from . import paths
+ROOT = paths.WORK                     # writable workspace (= the repository in a source checkout)
+UPLOADS = paths.UPLOADS
+RESULTS = paths.RESULTS
+DESIGN_DIRS = [paths.DESIGNS]
+FILE_DIRS = [paths.EXAMPLES, UPLOADS]
 EXTRA_MODES = ["anchor_pullout", "tendon_cutting", "ballooning", "wall_rupture", "wall_layer_separation",
                "corner_layer_separation", "sll_debond", "wall_contact"]
 
@@ -50,15 +52,24 @@ def clean(o):
 
 
 def rel(p):
-    try:
-        return Path(p).resolve().relative_to(ROOT).as_posix()
-    except ValueError:
-        return str(p)
+    """Path as the UI shows it: relative to the workspace (or to the bundled resources)."""
+    q = Path(p).resolve()
+    for r in paths.ROOTS:
+        try:
+            return q.relative_to(r).as_posix()
+        except ValueError:
+            pass
+    return str(p)
 
 
 def safe_path(p):
-    q = (ROOT / p).resolve() if not Path(p).is_absolute() else Path(p).resolve()
-    if ROOT not in q.parents and q != ROOT:
+    """Resolve a UI path; only files inside the workspace or the bundled resources are allowed."""
+    if Path(p).is_absolute():
+        q = Path(p).resolve()
+    else:
+        cands = [(r / p).resolve() for r in paths.ROOTS]
+        q = next((c for c in cands if c.exists()), cands[0])
+    if not any(r in q.parents or q == r for r in paths.ROOTS):
         raise ValueError("path outside the project folder")
     return q
 
@@ -217,6 +228,11 @@ class Session:
         self.cancel = False
         self.study_results = []
         self._base_vm = None
+        self.inbox = {"version": 0, "path": None, "source": None, "t": None}
+        self.run_opts = {}
+        self._views = {}
+        self.workspace_result = None
+        self.design_result = None
 
     # ------------------------------------------------------------ jobs
     def start_job(self, name, fn, *args):
@@ -272,8 +288,12 @@ class Session:
             if not d.exists():
                 continue
             grp = "Uploads" if d == UPLOADS else "Example parts"
+            geo_cfgs = {find_config(q).name for q in d.iterdir() if q.is_file() and q.name.lower().endswith(GEOMETRY_EXT)}
             for p in sorted(d.iterdir()):
                 n = p.name.lower()
+                if d == UPLOADS and p.is_file() and n.endswith(".toml") and p.name not in geo_cfgs:
+                    out.append({"path": rel(p), "name": p.name, "group": "Uploads", "kind": "design"})
+                    continue
                 if p.is_file() and n.endswith(GEOMETRY_EXT):
                     sliced = n.endswith(".gcode.3mf") or n.endswith((".gcode", ".gco", ".g", ".bgcode"))
                     out.append({"path": rel(p), "name": p.name, "group": grp,
@@ -291,6 +311,35 @@ class Session:
         dst = UPLOADS / name
         dst.write_bytes(data)
         return {"path": rel(dst), "name": name}
+
+    # ------------------------------------------------------------ inbox (slicer hook / watched folder)
+    def inbox_add(self, path, source="slicer"):
+        """A newly sliced file arrived: the open UI picks it up through /api/ping and simulates it."""
+        p = safe_path(path)
+        if not p.is_file():
+            raise FileNotFoundError(rel(p))
+        with self.lock:
+            self.inbox = {"version": self.inbox["version"] + 1, "path": rel(p), "source": source,
+                          "t": time.time()}
+        print(f"New file from {source}: {rel(p)}")
+        return dict(self.inbox)
+
+    def ping(self):
+        j = self.job
+        return {"inbox": dict(self.inbox), "model": self.path,
+                "job": None if j is None else {"name": j.name, "state": j.state}}
+
+    def import_file(self, src, source="watch", name=None):
+        """Copy a file from outside the project into uploads/ (keeping its settings file) and announce it."""
+        src = Path(src)
+        name = re.sub(r"[^A-Za-z0-9_.@ -]", "_", name or src.name)
+        UPLOADS.mkdir(exist_ok=True)
+        dst = UPLOADS / name
+        dst.write_bytes(src.read_bytes())
+        cfg_src, cfg_dst = find_config(src), find_config(dst)
+        if cfg_src.exists() and not cfg_dst.exists():
+            cfg_dst.write_bytes(cfg_src.read_bytes())
+        return self.inbox_add(rel(dst), source)
 
     # ------------------------------------------------------------ build
     def _voxelise(self, p, user_cfg):
@@ -333,6 +382,10 @@ class Session:
             self.variant = None
             self._base_vm = None
             self.study_results = []
+            self.run_opts = {}
+            self._views = {}
+            self.workspace_result = None
+            self.design_result = None
         print(model.describe())
         if study is not None and study.pneu is not None:
             print(study.pneu.describe())
@@ -343,10 +396,25 @@ class Session:
 
     # ------------------------------------------------------------ model description for the UI
     def _robot_type(self):
-        return "tdcr" if self.kind == "parametric_tdcr" else self.model.type
+        return "tdcr" if self.kind in ("parametric_tdcr", "tdcr3d") else self.model.type
+
+    @property
+    def is3d(self):
+        return self.kind == "tdcr3d"
+
+    def _view(self, step_index):
+        """Planar-equivalent view of a 3-D step (sections rotated to the local bending axis)."""
+        from .rod3d import planar_equivalent
+        v = self._views.get(step_index)
+        if v is None:
+            v = planar_equivalent(self.model.rod, self.sweep.steps[step_index].sol)
+            self._views = {step_index: v} if len(self._views) > 8 else {**self._views, step_index: v}
+        return v
 
     def _tendon_default(self):
         m = self.model
+        if self.is3d:
+            return None
         if self.kind == "parametric_tdcr":
             return float(getattr(m, "r_t", 0.0))
         return self.study.r_default if self.study is not None else None
@@ -372,7 +440,7 @@ class Session:
                     if b[5] == 0 and b[4] >= 0:
                         b[4] = loc[b[4]] if b[4] < len(loc) else 0
                 secs.append(bx)
-            ty = el.meta.get("tendon_y")
+            ty = None if self.is3d else el.meta.get("tendon_y")
             if ty is None and tdef is not None and self._robot_type() == "tdcr":
                 ty = [tdef]
             elems.append({"s0": el.s0, "s1": el.s1, "kind": el.kind, "sec": sec_ids[id(sec)],
@@ -426,16 +494,29 @@ class Session:
             if self.study is not None and self.study.pneu is not None:
                 info["chambers"] = self.study.pneu.describe()
         else:
-            info["tool_mat"] = {"body": m.mat.name}
-            if getattr(m, "disk_mat", None) is not None:
-                info["tool_mat"]["disks"] = m.disk_mat.name
+            pm = m.planar if self.is3d else m
+            info["tool_mat"] = {"body": pm.mat.name}
+            if getattr(pm, "disk_mat", None) is not None:
+                info["tool_mat"]["disks"] = pm.disk_mat.name
             info["voids"], info["notches"], info["settings"] = [], [], {}
+        if self.is3d:
+            info["is3d"] = True
+            info["R0"] = np.asarray(rod.R0).ravel(order="F")          # columns d1, d2, d3
+            info["tendons3d"] = [dict(seg=j, angle=a, y=y, z=z, s_end=se) for j, a, y, z, se in m.tendon_info]
+            info["segments3d"] = [dict(length=sg["length"], n=sg["n"], radius=sg["radius"],
+                                       max_force=sg["max_force"]) for sg in m.segments]
+            info["payload_default"] = float(self.cfg.get("loads", {}).get("payload_g", 0.0))
+            info["samples_default"] = int(self.cfg.get("workspace", {}).get("samples", 150))
+        info["design_search"] = "geometry" if (self.kind == "parametric_tdcr") else (
+            "print" if self.kind == "part" else None)
         info["load_unit"] = "N" if info["type"] == "tdcr" else "kPa"
         info["default_max"] = self._default_max()
         info["default_steps"] = self._default_steps()
         return clean(info)
 
     def _default_max(self):
+        if self.is3d:
+            return float(max(sg["max_force"] for sg in self.model.segments))
         if self.kind == "parametric_tdcr":
             return float(self.cfg.get("loads", {}).get("max_tendon_force", 30.0))
         c = self.cfg
@@ -443,12 +524,12 @@ class Session:
             else float(c["pneumatic"].get("max_pressure_kPa", 100.0))
 
     def _default_steps(self):
-        if self.kind == "parametric_tdcr":
+        if self.kind in ("parametric_tdcr", "tdcr3d"):
             return int(self.cfg.get("loads", {}).get("steps", 25))
         return int(self.cfg["loads"].get("steps", 25))
 
     # ------------------------------------------------------------ sweep
-    def _sweep(self, job, max_load, steps):
+    def _sweep(self, job, max_load, steps, opts=None):
         if self.model is None:
             raise RuntimeError("open a model first")
         n = int(steps or self._default_steps())
@@ -464,7 +545,16 @@ class Session:
                 return len(s)
         sys.stdout = Prog()
         try:
-            if self.kind == "parametric_tdcr":
+            if self.is3d:
+                o = self.run_opts = dict(opts or {})
+                seg = o.get("segment")
+                print(f"Bending direction {float(o.get('direction', 0)):g} deg, "
+                      + (f"segment {int(seg) + 1}" if seg is not None else "all segments")
+                      + (f", payload {float(o.get('payload', 0)):g} g" if o.get("payload") else ""))
+                sw = self.model.sweep_result(F_max=vmax, steps=n, direction_deg=float(o.get("direction", 0.0)),
+                                             segment=None if seg is None else int(seg),
+                                             payload_g=float(o.get("payload") or 0.0), verbose=True)
+            elif self.kind == "parametric_tdcr":
                 sw = self.model.sweep(F_max=vmax, steps=n, verbose=True)
             else:
                 sw = self.study.sweep(max_load=vmax, steps=n, verbose=True)
@@ -473,7 +563,12 @@ class Session:
         if not sw.steps:
             raise RuntimeError("no equilibrium found even at the first load step")
         extra = {}
-        stiff = self.model.tip_stiffness if self.kind == "parametric_tdcr" else self.study.tip_stiffness
+        if self.is3d:
+            o = self.run_opts
+            stiff = lambda F: self.model.tip_stiffness(F, float(o.get("direction", 0.0)),  # noqa: E731
+                                                       None if o.get("segment") is None else int(o["segment"]))
+        else:
+            stiff = self.model.tip_stiffness if self.kind == "parametric_tdcr" else self.study.tip_stiffness
         g = sw.limits.get("governing")
         try:
             extra["k0"] = stiff(0.0)
@@ -486,17 +581,21 @@ class Session:
                 extra["blocked_force"] = self.study.blocked_force(sw.limits[g]["load"])
             except Exception:
                 pass
+        from .fatigue import life_curve
+        extra["cycles"] = [c["cycles"] for c in life_curve(sw.steps)]
+        extra["cycles_where"] = [c["where"] for c in life_curve(sw.steps)]
         with self.lock:
             self.sweep = sw
             self.sweep_extra = extra
+            self._views = {}
         if g:
             G = sw.limits[g]
             print(f"Governing limit: {G['label']} at {G['load']:.3g} {sw.load_unit} -> "
                   f"max usable angle {G['angle']:.1f} deg ({G.get('where', '')})")
         return self.sweep_payload()
 
-    def run(self, max_load=None, steps=None):
-        return self.start_job("sweep", self._sweep, max_load, steps)
+    def run(self, max_load=None, steps=None, opts=None):
+        return self.start_job("sweep", self._sweep, max_load, steps, opts)
 
     def sweep_payload(self):
         sw, rod = self.sweep, self.model.rod
@@ -518,6 +617,7 @@ class Session:
             x = np.interp(smid, sol.s, sol.x)
             y = np.interp(smid, sol.s, sol.y)
             th = np.interp(smid, sol.s, sol.theta)
+            is3 = np.ndim(getattr(sol, "u", None)) == 2
             # per integration point: utilisation max over modes
             npts = len(sol.s_mid)
             U = np.zeros(npts); Mi = np.full(npts, -1)
@@ -526,17 +626,20 @@ class Session:
                 better = u > U
                 U[better] = u[better]; Mi[better] = mode_ix.get(m, -1)
             e0 = np.zeros(len(smid)); kp = np.zeros(len(smid)); us = np.zeros(len(smid))
-            ms = np.full(len(smid), -1); tf = np.zeros(len(smid))
+            ms = np.full(len(smid), -1); tf = np.zeros(len(smid)); k1 = np.zeros(len(smid))
             elem = np.asarray(sol.elem)
             for k, (s_c, ei) in enumerate(zip(smid, segel)):
                 idx = np.nonzero(elem == ei)[0]
                 if len(idx) == 0:
                     idx = np.array([int(np.argmin(np.abs(sol.s_mid - s_c)))])
                 j = idx[int(np.argmin(np.abs(sol.s_mid[idx] - s_c)))]
-                e0[k], kp[k] = sol.eps0[j], sol.kappa[j]
+                if is3:
+                    e0[k], kp[k], k1[k] = sol.eps0[j], sol.u[j, 1], sol.u[j, 0]
+                else:
+                    e0[k], kp[k] = sol.eps0[j], sol.kappa[j]
                 us[k], ms[k] = U[j], Mi[j]
                 if len(sol.tendon_force):
-                    tf[k] = sol.tendon_force[j]
+                    tf[k] = np.max(sol.tendon_force[j])
             mu = a.max_util()
             gm, gu = a.governing()
             frames.append({"x": np.round(x, 4), "y": np.round(y, 4), "th": np.round(th, 5),
@@ -547,12 +650,21 @@ class Session:
                            "load": st.load, "angle": st.angle, "tip": st.tip, "contact": st.contact,
                            "contact_where": st.contact_where, "gov": [gm, gu],
                            "maxutil": {k: list(v) for k, v in mu.items()}})
+            if is3:
+                # full pose at the render segments: position and frame (columns d1 d2 d3)
+                r3 = np.stack([np.interp(smid, sol.s, sol.r[:, c]) for c in range(3)], axis=1)
+                Rf = np.stack([np.interp(smid, sol.s, sol.R[:, a_, b_]) for b_ in range(3) for a_ in range(3)], axis=1)
+                fr = frames[-1]
+                fr.update(r=np.round(r3.ravel(), 4), R=np.round(Rf.ravel(), 5), k1=np.round(k1, 6),
+                          cz=np.round(sol.r[:: max(1, len(sol.s) // 300), 2], 4),
+                          bend_dir=sol.bend_direction_deg, twist=sol.twist_deg)
         curves = sw.util_curves()
         lim = {k: v for k, v in sw.limits.items() if k != "governing"}
         return clean({"load_name": sw.load_name, "unit": sw.load_unit, "loads": sw.loads, "angles": sw.angles,
                       "modes": modes, "mode_labels": {m: MODE_LABEL.get(m, m) for m in modes},
                       "curves": curves, "limits": lim, "governing": sw.limits.get("governing"),
-                      "warnings": sw.warnings, "frames": frames, "extra": self.sweep_extra,
+                      "warnings": sw.warnings, "frames": frames, "extra": self.sweep_extra, "is3d": self.is3d,
+                      "run_opts": self.run_opts,
                       "n_seg": len(info_segs)})
 
     # ------------------------------------------------------------ inspection
@@ -563,6 +675,14 @@ class Session:
         sol, a = st.sol, st.assess
         j = int(np.argmin(np.abs(sol.s_mid - float(s))))
         el = self.model.rod.elements[sol.elem[j]]
+        psi = None
+        if self.is3d:
+            vrod, vsol = self._view(max(0, min(int(step), len(self.sweep.steps) - 1)))
+            kind = el.kind
+            el = vrod.elements[j]
+            el = type("E", (), {"kind": kind, "section": el.section, "meta": el.meta})()
+            psi = int(vsol.psi[j])
+            sol = vsol
         sec = el.section
         e0, k = float(sol.eps0[j]), float(sol.kappa[j])
         S = sec.stress_map(e0, k)
@@ -602,11 +722,17 @@ class Session:
                       "local_strain_top": lt, "local_strain_bot": lb,
                       "EI0": float(getattr(sec, "EI0", float("nan"))), "EA0": float(getattr(sec, "EA0", float("nan"))),
                       "load": st.load, "unit": self.sweep.load_unit,
-                      "Kt": max(float(el.meta.get("Kt_pos", 1.0)), float(el.meta.get("Kt_neg", 1.0)))})
+                      "Kt": max(float(el.meta.get("Kt_pos", 1.0)), float(el.meta.get("Kt_neg", 1.0))),
+                      "psi": psi,
+                      "cycles": float(a.fatigue_cycles[j]) if getattr(a, "fatigue_cycles", None) is not None else None,
+                      "cycles_detail": a.fatigue_detail[j] if getattr(a, "fatigue_detail", None) is not None else ""})
 
     def along(self, step):
-        st = self.sweep.steps[max(0, min(int(step), len(self.sweep.steps) - 1))]
+        i = max(0, min(int(step), len(self.sweep.steps) - 1))
+        st = self.sweep.steps[i]
         sol, a = st.sol, st.assess
+        if self.is3d:
+            sol = self._view(i)[1]
         return clean({"s": sol.s_mid, "util": {m: np.nan_to_num(np.asarray(u, float)) for m, u in a.util.items()
                                                if np.nanmax(u) > 0},
                       "M": sol.M, "N": sol.N, "kappa": sol.kappa, "tendon_force": sol.tendon_force,
@@ -671,8 +797,148 @@ class Session:
             if kind == "interface":
                 csv = self._csv(["bond_strength_mpa"], [[v] for v in d["values"] if v not in ("", None)])
                 return {"interface": C.interface(csv, d.get("soft", "TPU"), d["stiff"])}
+            if kind == "creep":
+                if self.path is None:
+                    raise RuntimeError("open the printed robot's file first")
+                rows = [r for r in d["rows"] if r[0] not in ("", None) and r[1] not in ("", None)]
+                csv = self._csv(["time_s", "angle_deg"], rows)
+                return C.fit_creep(safe_path(self.path), csv, float(d["load"]), d["tag"],
+                                   str(self.cfg_path) if self.kind == "part" else None)
+            if kind == "fatigue":
+                if self.path is None:
+                    raise RuntimeError("open the printed robot's file first")
+                return C.fit_fatigue(safe_path(self.path), float(d["load"]), float(d["cycles"]), d["tag"],
+                                     str(self.cfg_path) if self.kind == "part" else None)
             raise ValueError(kind)
         return self.start_job("calibrate-" + kind, lambda job: clean(go(job)))
+
+    # ------------------------------------------------------------ creep / workspace / inverse design
+    def _held(self, load):
+        """(rod, solve) at a constant load with the current run options."""
+        if self.is3d:
+            o = self.run_opts
+            act = self.model.actuation(load, float(o.get("direction", 0.0)),
+                                       None if o.get("segment") is None else int(o["segment"]))
+            pl = float(o.get("payload") or 0.0)
+            return self.model.rod, (lambda: self.model.solve(act, pl))
+        lc = self.model.load_case(load) if self.kind == "parametric_tdcr" else self.study.load_case(load)
+        return self.model.rod, (lambda: self.model.rod.solve(lc))
+
+    def _evaluator(self):
+        if self.is3d:
+            return lambda sol: self.model.assess(sol)[0]
+        from .failure import evaluate
+        rod, ctx = self.model.rod, self.model.ctx
+        return lambda sol: evaluate(rod, sol, ctx)          # body failure modes (anchor checks need the load)
+
+    def creep_run(self, d):
+        from .creep import creep_response, HOLD_TIMES, HOLD_LABELS
+        if self.model is None:
+            raise RuntimeError("open a model first")
+        load = float(d.get("load") or 0.0)
+        if load <= 0:
+            raise ValueError("give the held load (> 0)")
+        unit = "N" if self._robot_type() == "tdcr" else "kPa"
+
+        def go(job):
+            print(f"Creep: holding {load:g} {unit} for 10 s ... 1 week")
+            rod, solve = self._held(load)
+            ev = self._evaluator()
+            rows = []
+            for k, (t, lb) in enumerate(zip(HOLD_TIMES, HOLD_LABELS)):
+                r = creep_response(rod, solve, [t], ev)[0]
+                r["label"] = lb
+                rows.append(r)
+                job.progress = (k + 1) / len(HOLD_TIMES)
+                print(f"  after {lb:>7}: " + (f"{r['angle']:.1f} deg, max util {r.get('util', float('nan')):.2f}"
+                                              if r["ok"] else "no equilibrium"))
+            a0 = rows[0]["angle"] if rows and rows[0]["ok"] else None
+            for r in rows:
+                r["drift_deg"] = (r["angle"] - a0) if (a0 is not None and r["ok"]) else None
+                r["governing_label"] = MODE_LABEL.get(r.get("governing"), r.get("governing") or "")
+            mats = sorted({(m.name, m.creep_C) for m in __import__("softrobot_sim.creep", fromlist=["x"]).model_materials(rod)})
+            return clean({"load": load, "unit": unit, "rows": rows,
+                          "materials": [{"name": n, "creep_C": c} for n, c in mats]})
+        return self.start_job("creep", go)
+
+    def workspace_run(self, d):
+        from .tdcr3d import plot_workspace
+        if not self.is3d:
+            raise RuntimeError("the workspace map needs a 3-D / multi-segment design (type = \"tdcr3d\")")
+        n = int(d.get("samples") or self.cfg.get("workspace", {}).get("samples", 150))
+        pl = float(d.get("payload") if d.get("payload") not in (None, "") else
+                   self.cfg.get("loads", {}).get("payload_g", 0.0))
+
+        def go(job):
+            print(f"Workspace: {n} samples" + (f", payload {pl:g} g" if pl else ""))
+            ws = self.model.workspace(samples=n, payload_g=pl, progress=lambda p: setattr(job, "progress", p),
+                                      log=print)
+            name = Path(self.path).name.split(".")[0]
+            out = RESULTS / name
+            out.mkdir(parents=True, exist_ok=True)
+            png = plot_workspace(ws, out / "workspace.png", title=self.model.name)
+            (out / "workspace.json").write_text(json.dumps(clean(ws)), encoding="utf-8")
+            self.workspace_result = ws
+            pts = [dict(tip=p["tip"], util=p["util"], gov=p["governing"], stiffness=p.get("stiffness"),
+                        act=p["actuation"]) for p in ws["points"] if p.get("ok") and "tip" in p]
+            sm = ws["summary"]
+            print(f"Reach {sm['reach_mm']:.1f} mm; {sm['safe']}/{sm['converged']} poses without failure")
+            return clean({"summary": sm, "points": pts, "image": rel(png) + f"?t={time.time():.0f}" if png else None,
+                          "json": rel(out / "workspace.json")})
+        return self.start_job("workspace", go)
+
+    def design_run(self, d):
+        from .inverse_design import optimize_geometry, optimize_print, summary_lines, design_to_toml
+        if self.model is None:
+            raise RuntimeError("open a model first")
+        targets = {k: (float(d[k]) if d.get(k) not in (None, "") else None)
+                   for k in ("target_angle", "max_force", "min_stiffness", "safety_factor", "min_cycles")}
+        targets["objective"] = d.get("objective") or "stiffness"
+        if not targets["target_angle"]:
+            raise ValueError("give a target bend angle")
+        self.cancel = False
+        keep = ("params", "label", "feasible", "violation", "reasons", "load_for_target", "util_at_target",
+                "cycles_at_target", "max_angle", "k0", "mass_g", "governing", "stage", "unit", "id", "ok")
+
+        def go(job):
+            if self.kind == "parametric_tdcr":
+                budget = int(d.get("budget") or 45)
+                n_init = max(6, budget * 4 // 9)
+                cnt = [0]
+
+                def prog(p):
+                    job.progress = p
+                res = optimize_geometry(self.cfg, targets, n_init=n_init, n_refine=budget - n_init - 1,
+                                        progress=prog, log=print, cancelled=lambda: self.cancel)
+                name = Path(self.path).name.split(".")[0].replace("_optimized", "")
+                UPLOADS.mkdir(exist_ok=True)
+                opt = UPLOADS / f"{name}_optimized.toml"
+                dd = dict(res["best_design"])
+                dd["name"] = str(dd.get("name", name)).replace(" (optimised)", "") + " (optimised)"
+                opt.write_text("# Written by the inverse design tool\n# " + "\n# ".join(summary_lines(res))
+                               + "\n\n" + design_to_toml(dd), encoding="utf-8")
+                res["file"] = rel(opt)
+            elif self.kind == "part":
+                vm = self.model.vm if (self.variant is None or self._base_vm is None) else self._base_vm
+                self._base_vm = vm
+                res = optimize_print(vm, self.cfg, targets,
+                                     patterns=d.get("patterns") or ("grid", "gyroid", "honeycomb"),
+                                     infill_pcts=[float(x) for x in (d.get("infill") or (10, 20, 35, 60))],
+                                     wall_loops=[int(x) for x in (d.get("walls") or (1, 2, 3))],
+                                     progress=lambda p: setattr(job, "progress", p),
+                                     cancelled=lambda: self.cancel, log=print)
+                res["file"] = None
+            else:
+                raise RuntimeError("inverse design works on parametric TDCR designs (geometry) and on opened "
+                                   "parts (print settings); 3-D multi-segment designs are not supported yet")
+            lines = summary_lines(res)
+            print("\n".join(lines))
+            out = {"mode": res["mode"], "targets": res["targets"], "summary": lines, "file": res["file"],
+                   "candidates": [{k: c.get(k) for k in keep if k in c} for c in res["candidates"]],
+                   "variables": res.get("variables")}
+            self.design_result = clean(out)
+            return self.design_result
+        return self.start_job("design", go)
 
     def report(self):
         from .report import write_report
@@ -681,9 +947,10 @@ class Session:
 
         def go(job):
             name = Path(self.path).name.split(".")[0]
-            out = ROOT / "results" / name
+            out = RESULTS / name
             out.mkdir(parents=True, exist_ok=True)
             title = (f"TDCR (parametric) - {name}" if self.kind == "parametric_tdcr" else
+                     f"3-D TDCR - {name}" if self.is3d else
                      f"{'Pneumatic actuator' if self.model.type == 'pneumatic' else 'TDCR'} - {name}")
             extra = []
             if self.study is not None and self.study.pneu is not None:
@@ -701,7 +968,7 @@ class Session:
 
         def go(job):
             name = Path(self.path).name.split(".")[0]
-            out = ROOT / "results" / name
+            out = RESULTS / name
             out.mkdir(parents=True, exist_ok=True)
             vm = self.model.vm
             files = []
@@ -789,7 +1056,7 @@ class Session:
 # ---------------------------------------------------------------------- verification summary (Help menu)
 def validation_summary():
     """Headline numbers of every check in validation/ (written by the scripts there), for the UI."""
-    vdir = ROOT / "validation"
+    vdir = paths.VALIDATION
 
     def load(name):
         f = vdir / name

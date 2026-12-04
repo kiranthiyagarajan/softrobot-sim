@@ -2,8 +2,9 @@
 
 SoftRobot Sim predicts how a 3-D printed **tendon-driven continuum robot (TDCR)** or **pneumatic bending
 actuator** bends under load, where stress concentrates, and when it fails by layer-line separation,
-tearing, rupture or TPU↔PLA/PETG debonding. It works for any TPU grade and for TPU + PLA/PETG
-multi-material prints.
+tearing, rupture or TPU↔PLA/PETG debonding. It also estimates fatigue life and creep, simulates
+multi-segment robots bending in 3-D, and can search for the geometry or print settings that meet a
+target. It works for any TPU grade and for TPU + PLA/PETG multi-material prints.
 
 - [1. Install and start](#1-install-and-start)
 - [2. Choosing an input file](#2-choosing-an-input-file)
@@ -12,22 +13,42 @@ multi-material prints.
 - [5. Settings for your part](#5-settings-for-your-part)
 - [6. Calibrating with test prints](#6-calibrating-with-test-prints)
 - [7. Print-settings study](#7-print-settings-study-no-re-slicing)
-- [8. Command line](#8-command-line)
-- [9. Typical workflows](#9-typical-workflows)
-- [10. Troubleshooting](#10-troubleshooting)
+- [8. 3-D and multi-segment robots](#8-3-d-and-multi-segment-robots)
+- [9. Fatigue life and creep](#9-fatigue-life-and-creep)
+- [10. Inverse design](#10-inverse-design)
+- [11. Slicer integration](#slicer-integration)
+- [12. Command line](#12-command-line)
+- [13. Typical workflows](#13-typical-workflows)
+- [14. Troubleshooting](#14-troubleshooting)
 
 ---
 
 ## 1. Install and start
 
-Requires Python **3.11 or newer**.
+Three ways, same program:
 
-```powershell
-git clone https://github.com/kiranthiyagarajan/softrobot-sim.git
-cd softrobot-sim
-python -m pip install -r requirements.txt
-python app.py
-```
+| | Install | Start | Command line |
+|---|---|---|---|
+| Windows exe | download `SoftRobotSim.exe` from the GitHub Releases page | double-click | `SoftRobotSim.exe simulate …`, `… design …`, `… calibrate …`, `… hook …` |
+| pip | `pip install softrobot-sim` (once published on PyPI) or `pip install git+https://github.com/kiranthiyagarajan/softrobot-sim` | `softrobot-sim` | `softrobot-simulate`, `softrobot-design`, `softrobot-calibrate`, `softrobot-slicer-hook` |
+| source | `git clone https://github.com/kiranthiyagarajan/softrobot-sim.git`, `cd softrobot-sim`, `python -m pip install -r requirements.txt` | `python app.py` | `python simulate.py`, `design_opt.py`, `calibrate.py`, `tools/slicer_postprocess.py` |
+
+pip and source need Python **3.11 or newer**. `python -m softrobot_sim <command>` also works.
+
+**Where files go.** In a source checkout everything stays in the repository folder. The exe and the pip
+package keep your results, uploads, calibrated materials and editable copies of the example designs
+in a workspace folder: `%LOCALAPPDATA%\SoftRobotSim` on Windows, `~/.local/share/SoftRobotSim`
+elsewhere (set `SOFTROBOT_SIM_HOME` to choose another). `softrobot-sim paths` (or
+`SoftRobotSim.exe paths`) prints both locations. Command-line paths such as
+`designs/tdcr_notched_tpu95.toml` are looked up in the workspace when they don't exist in the current
+folder. The pip package leaves out the 26 MB CoLI example; download it from the repository if you need it.
+
+**Building them yourself.** `python -m build` makes the wheel and sdist (from `pyproject.toml`);
+`packaging\build_windows.ps1` makes `dist\SoftRobotSim.exe` with PyInstaller. The GitHub workflow
+`.github/workflows/build.yml` runs the tests on every push and, for a tag `v*`, builds both, attaches
+them to a GitHub release and publishes the wheel to PyPI. PyPI publishing needs a one-time
+"trusted publisher" entry on pypi.org (project `softrobot-sim`, this repository, workflow `build.yml`,
+environment `pypi`).
 
 The app opens `http://localhost:8765` in your browser. Use `python app.py --no-browser` to skip
 opening it, or `--port 9000` to use another port. Stop the app with `Ctrl+C` in the terminal.
@@ -144,9 +165,10 @@ Edit these in the UI's **Settings** tab, or in any text editor followed by **Fil
 
 ## 6. Calibrating with test prints
 
-The bottom dock's **Test-print data** tab offers four calibrations: bend test, tensile coupon, observed
-failure and bond test. Each saves a calibrated material `name@tag` in `data/materials_user.toml`; select
-it in Settings → materials. Click **Example data** to see the format.
+The bottom dock's **Test-print data** tab offers six calibrations: bend test, tensile coupon, observed
+failure, bond test, creep hold test and fatigue (cycles to failure). Each saves a calibrated material
+`name@tag` in `data/materials_user.toml` (in the workspace folder for the exe / pip); select it in
+Settings → materials. Click **Example data** to see the format.
 
 The step-by-step procedure (what to print, how to clamp, how to measure the angle, which test matters
 most) is in **[TEST_PROCEDURE.md](TEST_PROCEDURE.md)**. In short: **one bend test of your robot** is the
@@ -173,7 +195,134 @@ to print it.
 Checked against real Bambu Studio slices, bend angles agree within 1–5 %. Use the study to **rank**
 variants, then confirm the chosen one with a real slice and ideally a bend test.
 
-## 8. Command line
+## 8. 3-D and multi-segment robots
+
+Parametric designs with `type = "tdcr3d"` (or a `tdcr` design with `[[segments]]`) use the spatial rod
+solver: bending in any direction, torsion, out-of-plane loads, and several segments with their own
+tendons. Example: `designs/tdcr3d_two_segment.toml`.
+
+```toml
+type = "tdcr3d"
+[geometry]
+layout = "disks"            # uniform | disks (notches only open in one plane)
+[tendons]
+pretension = 0.5            # N on every tendon (antagonistic co-contraction)
+friction_mu = 0.1
+[[segments]]                # base segment: its tendons end at s = 80 mm
+length = 80.0
+tendons = 3                 # 2 = antagonistic pair (planar), 3 or 4 = any direction
+radius = 9.5                # tendon offset from the axis [mm]
+phase_deg = 0.0             # angle of the first tendon (0 = +y, 90 = +z)
+max_force = 15.0
+[[segments]]                # second segment: tendons run through segment 1 and end at s = 140 mm
+length = 60.0
+tendons = 3
+radius = 9.5
+phase_deg = 60.0
+max_force = 10.0
+[loads]
+payload_g = 20.0            # used by the workspace payload map
+```
+
+A bend **direction** ψ is turned into tendon forces with a non-negative least-squares split over the
+segment's tendons (each tendon pulls only). In the app, a 3-D model adds **Direction**, **Segment** and
+**Payload** fields next to *Max load*. The viewport shows the full 3-D shape and every tendon (one
+colour per segment). Clicking a slice shows its cross-section rotated to the local bending axis.
+
+**Workspace & payload map** (Simulation menu): random directions and forces for every segment, plus the
+extreme poses, are simulated. Each tip position is coloured by its maximum utilisation (red ring =
+failure). With a payload, each pose is solved again with the payload hanging along −Y to give the tip
+deflection and stiffness. Poses where the payload pulls along the robot's axis are left out of the
+stiffness statistics. Each pose takes about 1 s, or 2 s with a payload. The figure and the raw data go
+to `results/<design>/workspace.png/.json`.
+
+Failure checks in 3-D: each section is checked for bending about its own resultant axis. Flat-printed
+parts turn the layer normal with it. The torsional shear stress is added to the interlayer-shear check.
+The torsional stiffness is GJ = G·min(I_p, A⁴/(4π² I_p)), exact for round sections and an estimate for
+others.
+
+## 9. Fatigue life and creep
+
+**Fatigue.** Every sweep also reports how many cycles of 0 → load → 0 the robot survives (status bar
+*Fatigue life*, Inspector *Limits & key numbers*, the selected section, and the CLI line
+`Fatigue life of 0 -> … cycles`).
+- **TPU:** a crack grows from the print defect (in-plane surface defect, or the weld line between
+  layers) by the Lake–Thomas law. The life is integrated in closed form up to the static tearing limit.
+- **PLA/PETG, multi-material bonds and tendon anchors:** stress–life (Basquin) with a Goodman
+  correction for the 0 → peak cycle.
+
+Below the crack-growth threshold the life is unlimited ("no fatigue failure"). The coefficients are
+**placeholders** until you calibrate them: cycle one print to failure at a known load, then use
+**Test-print data → Fatigue** or `calibrate.py fatigue`.
+
+**Creep.** TPU keeps bending while a load is held. **Simulation → Creep under a held load…** (or
+`simulate.py --creep`) re-solves the robot with the material softened to its state after
+10 s … 1 week. It uses a log-time law, compliance +C per decade, default C = 0.06 for TPU and 0.01 for
+PLA/PETG. That gives about +14 % deflection after 1 h and +22 % after a day. Calibrate C with a
+**creep hold test** (tip angle readings over time at a constant load): Test-print data → Creep hold
+test, or `calibrate.py creep`. Recovery after unloading, hysteresis and Mullins softening are not
+modelled.
+
+## 10. Inverse design
+
+**Simulation → Inverse design…** (or `design_opt.py`) works backwards from what the robot must do:
+
+| target | meaning |
+|---|---|
+| target angle | the robot must reach it… |
+| max force / pressure | …with no more than this (default: the design's own actuator limit) |
+| safety factor | max utilisation at the target angle ≤ 1 / SF (default 1.5) |
+| min stiffness | lateral tip stiffness of the unloaded robot, N/mm (optional) |
+| min fatigue cycles | life of 0 → target-angle cycles (optional) |
+| optimise for | stiffest (default), least force, lightest, or largest safety margin |
+
+- **Parametric TDCR designs:** searches notch depth / pitch / width, disk pitch, backbone size and
+  tendon offset within ±40 % of the current values. The notch land is kept at ≥ 1.2 mm so the result
+  stays printable. It uses Latin-hypercube samples, then Nelder–Mead refinement, about 45 simulations
+  (2–3 min). The best design is written as `<design>_optimized.toml` (in `uploads/` from the app,
+  `results/<design>/` from the CLI) with the search summary in its header. Open it with one click.
+- **Opened parts (sliced files, meshes, pneumatic designs):** searches infill pattern × infill % ×
+  wall loops with the virtual slicer and recommends the slicer settings.
+
+Every candidate is simulated with the full model, including failure checks, contact and fatigue.
+Candidates that meet all targets rank first. If none do, it shows the closest one and what it falls
+short on. Always confirm the result with a real slice and a test print.
+
+<a id="slicer-integration"></a>
+## 11. Slicer integration
+
+Simulate every file you slice, with no manual upload. Add the hook as a **post-processing script**:
+
+| Slicer | Where |
+|---|---|
+| OrcaSlicer | Process → Others → Post-processing Scripts |
+| Bambu Studio | Process → Others → Post-processing Scripts (show Advanced settings) |
+| PrusaSlicer | Print Settings → Output options → Post-processing scripts |
+
+Command (one line; the slicer appends the G-code path itself):
+
+```text
+pip install       softrobot-slicer-hook --launch
+Windows exe       "C:\Path\to\SoftRobotSim.exe" hook --launch
+source checkout   "C:\Path\to\python.exe" "C:\Path\to\softrobot-sim\tools\slicer_postprocess.py" --launch
+```
+
+- The hook copies the G-code into `uploads/`. It uses the slicer's output name, from
+  `SLIC3R_PP_OUTPUT_NAME` in Orca/Prusa, else `slicer_latest.gcode`, or `--name`. It then tells the
+  running app, which loads and simulates the file right away. `--launch` starts the app if it isn't
+  running.
+- The part's settings file `uploads/<name>.toml` is reused on every re-slice. Give `--config my.toml`
+  to seed it the first time.
+- The hook **never modifies the G-code** and always exits with code 0, so it cannot break slicing.
+  Each run adds a line to `slicer_hook.log`.
+- Bambu Studio and OrcaSlicer run post-processing scripts when the plate is exported or sent to the
+  printer.
+
+Alternative without a hook: `python app.py --watch "C:\Users\me\Documents\sliced"` imports every
+sliced or mesh file saved into that folder (when the file has stopped growing). Use
+`--open file.gcode.3mf` to load one file at start.
+
+## 12. Command line
 
 ```powershell
 python simulate.py examples/files/tdcr_tpu95.gcode.3mf          # sweep + report in results/tdcr_tpu95/
@@ -183,19 +332,34 @@ python calibrate.py bending --model my.gcode.3mf --data bend.csv --tag myprinter
 python calibrate.py tensile --data z.csv --material TPU_95A --tag myprinter --orientation z
 python calibrate.py failure --model my.gcode.3mf --load 34 --mode layer_separation --tag myprinter
 python calibrate.py interface --data bond.csv --soft TPU --stiff PLA
+python calibrate.py creep --model designs/tdcr_notched_tpu95.toml --data hold.csv --load 18 --tag myprinter
+python calibrate.py fatigue --model my.gcode.3mf --load 20 --cycles 5000 --tag myprinter
+python simulate.py designs/tdcr_notched_tpu95.toml --target-angle 90 --creep        # + creep drift
+python simulate.py designs/tdcr3d_two_segment.toml --direction 30 --segment 2       # 3-D, one segment
+python simulate.py designs/tdcr3d_two_segment.toml --workspace --payload 20 --samples 150
+python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 120 --max-force 15 --min-cycles 1e5
+python design_opt.py examples/files/tdcr_tpu95.gcode.3mf --target-angle 60 --infill 10,20,40 --walls 1,2,3
+python app.py --watch "C:/Users/me/Documents/sliced"                                  # auto-simulate exports
 ```
 
 Run any script with `--help` for all options.
 
-## 9. Typical workflows
+## 13. Typical workflows
 
 **Designing a new TDCR**
 1. Start from a parametric design (`designs/tdcr_notched_tpu95.toml`), change the dimensions and see
    the effect in seconds.
 2. Model it in CAD, slice it, and open the `.gcode.3mf` to check the real print (walls, infill,
    multi-material).
-3. Use the print-settings study to pick infill and walls.
+3. Use the print-settings study, or inverse design, to pick infill and walls.
 4. Print it, do one bend test, calibrate, and re-check the limits.
+
+**From a requirement to a design**
+1. Open the closest parametric design and run **Inverse design** with your target angle, force limit,
+   safety factor and life.
+2. Open the optimised design, check the bend, the limits and the fatigue line, then export STLs or
+   model it in CAD.
+3. Slice it with the slicer hook installed: every re-slice is simulated automatically.
 
 **Why did my print fail?**
 1. Open its sliced file, set the load range past the failure load, and press `L`.
@@ -206,7 +370,7 @@ Run any script with `--help` for all options.
 **TPU grade or TPU + PLA?** Duplicate the part's settings with different `[materials]`, or use
 `TPU_xxA` grades, and compare the max usable angle and the load needed.
 
-## 10. Troubleshooting
+## 14. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -216,3 +380,6 @@ Run any script with `--help` for all options.
 | Unexpected materials | Check `[materials]`: extruder numbers follow the slicer's filament slots. |
 | Loading a big sliced file is slow | It is voxelised once per session. Use `voxel = 0.25` under `[part]` for faster, coarser loading. |
 | The page is blank | The browser needs internet access the first time to load Three.js and Chart.js from their CDNs. |
+| The slicer hook does nothing | Check `slicer_hook.log` in the workspace (`softrobot-sim paths`). Is the app running, or was `--launch` given? Does the command use the right python.exe? |
+| 3-D robot only bends one way | Each segment needs ≥ 3 tendons for every direction (2 = planar pair). Notched layouts open in one plane only; use `uniform` or `disks`. |
+| Inverse design finds nothing feasible | Relax a target (higher max force, lower safety factor), or widen the search by editing the design first. The result table shows what each candidate falls short on. |

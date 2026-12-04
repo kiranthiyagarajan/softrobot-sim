@@ -1,0 +1,100 @@
+name: build
+
+# Tests on every push / pull request. On a version tag (git tag v0.2.0 && git push --tags):
+# builds the Windows .exe and the pip wheel, attaches both to a GitHub release, and publishes the
+# wheel to PyPI (needs a PyPI "trusted publisher" for this repository, see docs/USER_GUIDE.md).
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Analytic verification suite
+        run: python validation/verify_analytic.py
+      - name: Smoke test (planar, 3-D, inverse design)
+        run: |
+          python simulate.py designs/tdcr_notched_tpu95.toml --steps 6 --quiet --creep --out results/ci_2d
+          python simulate.py designs/tdcr3d_two_segment.toml --steps 4 --quiet --direction 30 --out results/ci_3d
+          python design_opt.py designs/tdcr_notched_tpu95.toml --target-angle 90 --budget 8 --out results/ci_opt
+
+  wheel:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build
+      - run: python -m build
+      - name: Install the wheel and run it outside the repository
+        run: |
+          python -m venv /tmp/v && /tmp/v/bin/pip install dist/*.whl
+          cd /tmp && /tmp/v/bin/python -m softrobot_sim paths
+          cd /tmp && /tmp/v/bin/softrobot-simulate designs/tdcr_notched_tpu95.toml --steps 4 --quiet --out /tmp/smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*
+
+  windows-exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m PyInstaller --noconfirm --clean packaging/softrobot_sim.spec
+      - name: Smoke test
+        run: |
+          dist\SoftRobotSim.exe paths
+          dist\SoftRobotSim.exe simulate designs\tdcr_notched_tpu95.toml --steps 4 --quiet --out build\smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SoftRobotSim-windows
+          path: dist/SoftRobotSim.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [wheel, windows-exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/SoftRobotSim-windows/SoftRobotSim.exe
+            artifacts/wheel/*
+
+  pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [wheel]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

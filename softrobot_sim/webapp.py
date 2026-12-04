@@ -3,6 +3,10 @@ SoftRobot Sim - desktop-style UI in your browser.
 
     python app.py                 # opens http://localhost:8765
     python app.py --port 9000 --no-browser
+    python app.py --open examples/files/tdcr_tpu95.gcode.3mf     # load (and simulate) a file at start
+    python app.py --watch "C:/Users/me/Documents/sliced"         # simulate every file sliced into a folder
+
+Slicer integration (simulate every time you slice): see tools/slicer_postprocess.py.
 """
 from __future__ import annotations
 
@@ -16,12 +20,14 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-from softrobot_sim.server_api import Session, ROOT, validation_summary
+from softrobot_sim import paths
+from softrobot_sim.server_api import Session, validation_summary
 
-UI = ROOT / "ui"
+paths.ensure_workspace()
+UI = paths.UI
 SESSION = Session()
-STATIC_ROOTS = {"results": ROOT / "results", "test_data": ROOT / "test_data",
-                "validation": ROOT / "validation", "docs": ROOT / "docs"}
+STATIC_ROOTS = {"results": paths.RESULTS, "test_data": paths.TEST_DATA,
+                "validation": paths.VALIDATION, "docs": paths.DOCS}
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 
@@ -86,6 +92,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(SESSION.materials())
             if p == "/api/study":
                 return self._json(SESSION.study_info())
+            if p == "/api/ping":
+                return self._json(SESSION.ping())
             if p == "/api/validation":
                 return self._json(validation_summary())
         except Exception as e:  # noqa
@@ -112,10 +120,21 @@ class Handler(BaseHTTPRequestHandler):
                 from urllib.parse import unquote
                 return self._json(SESSION.upload(unquote(name), self._body()))
             d = json.loads(self._body() or b"{}")
+            if p == "/api/inbox":
+                return self._json(SESSION.inbox_add(d["path"], d.get("source", "slicer")))
             if p == "/api/load":
                 return self._json(SESSION.load(d["path"]))
             if p == "/api/run":
-                return self._json(SESSION.run(d.get("max_load"), d.get("steps")))
+                return self._json(SESSION.run(d.get("max_load"), d.get("steps"), d.get("opts")))
+            if p == "/api/creep":
+                return self._json(SESSION.creep_run(d))
+            if p == "/api/workspace":
+                return self._json(SESSION.workspace_run(d))
+            if p == "/api/design":
+                return self._json(SESSION.design_run(d))
+            if p == "/api/design/cancel":
+                SESSION.cancel = True
+                return self._json({"ok": True})
             if p == "/api/config":
                 return self._json(SESSION.save_config(d.get("text"), d.get("patch")))
             if p.startswith("/api/calibrate/"):
@@ -135,12 +154,52 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
+def watch_folder(folder, interval=1.5):
+    """Import every sliced / mesh file that appears or changes in `folder` (polling, no dependencies)."""
+    from softrobot_sim.loader import GEOMETRY_EXT
+    folder = Path(folder)
+    seen = {p: p.stat().st_mtime for p in folder.glob("*") if p.is_file()}
+    pending = {}
+    while True:
+        threading.Event().wait(interval)
+        try:
+            for p in folder.glob("*"):
+                if not p.is_file() or not p.name.lower().endswith(GEOMETRY_EXT):
+                    continue
+                st = p.stat()
+                if seen.get(p) == st.st_mtime:
+                    continue
+                # wait until the slicer has finished writing (size unchanged over one interval)
+                if pending.get(p) != st.st_size:
+                    pending[p] = st.st_size
+                    continue
+                pending.pop(p, None)
+                seen[p] = st.st_mtime
+                SESSION.import_file(p, source=f"watched folder {folder.name}")
+                print(f"Imported {p.name} from {folder}")
+        except Exception as e:  # noqa
+            print(f"watch: {e}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--open", help="file to load and simulate when the UI opens")
+    ap.add_argument("--watch", help="folder to watch for newly sliced files")
     a = ap.parse_args(argv)
+    if a.open:
+        f = Path(a.open).resolve()
+        if any(r in f.parents for r in paths.ROOTS):
+            SESSION.inbox_add(str(f), "command line")
+        else:
+            SESSION.import_file(f, source="command line")
+    if a.watch:
+        if not Path(a.watch).is_dir():
+            ap.error(f"--watch: not a folder: {a.watch}")
+        threading.Thread(target=watch_folder, args=(a.watch,), daemon=True).start()
+        print(f"Watching {a.watch} for sliced files")
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     url = f"http://localhost:{a.port}/"
     print(f"SoftRobot Sim running at {url}  (Ctrl+C to stop)")

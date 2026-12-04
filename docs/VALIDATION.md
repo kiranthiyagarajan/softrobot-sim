@@ -9,7 +9,7 @@ their raw results to `validation/**/results*.json`, and the app shows the same s
 
 | ID | What is checked | Against | Result | Script |
 |---|---|---|---|---|
-| A | Rod solver, sections, loads | exact / independent solutions (25 cases) | **25/25 pass**, max error 0.033 % | `validation/verify_analytic.py` |
+| A | Rod solvers (planar and 3-D), sections, loads | exact / independent solutions (38 cases) | **38/38 pass**, max error 0.033 % planar, 0.42 % 3-D | `validation/verify_analytic.py` |
 | B1 | Full pipeline on a published printed TDCR (sliced file → result) | CoLI, Tang & Xiao 2026 (measured) | stiffness **+3 %**, contact angle **30.5° vs 30°** | `validation/validate_coli.py` |
 | B2 | Large deflection of printed TPU | Gallup et al. 2023, NinjaFlex cantilevers (measured) | error Z **0.007 / 0.020**, within the authors' own FEA–beam range | `validation/validate_gallup.py` |
 | C | Rod solver vs an independent code | PyElastica (Cosserat dynamics), CoLI stiffness profile | tip angle within **0.3° (≤ 0.2 %)** up to 147° | `validation/crosscheck_pyelastica.py` |
@@ -50,6 +50,22 @@ same `Section` class that the part pipeline uses.
 | A5 Pressurised off-centre cavity (follower load), and the section EI of a tube with an offset bore | κ = p·A_c·e/EI; parallel-axis formula | 2 | 0.0079 % | 0.5–1 % |
 | A6 TPU + PLA bilayer section | transformed-section neutral axis and EI | 2 | 0.0044 % | 1 % |
 | A7 Axial follower compression | ε₀ = −F/EA | 1 | 0.0000 % | 0.2 % |
+| A8 3-D: tendon at any angle around a round rod | same circular arc, bent toward the tendon | tendon at 30° and 135° | 0.0000 % (angle and direction) | 0.3 % / 0.1 % |
+| A9 3-D: torsion of a circular rod | θ = TL/GJ | T = 20 N·mm | 0.42 % | 1 % |
+| A10 3-D: large-deflection cantilever loaded out of the planar plane | elastica (`scipy.solve_bvp`), rotated | PL²/EI = 2, 5 | 0.041 % | 0.5 % |
+| A11 3-D: tendon ending mid-length plus a full-length tendon at 90° | composition of the two exact arc rotations | 1 | 0.0000 % | 0.3 % |
+| A12 3-D solver vs planar solver on a printed notched TDCR | planar solver (nonlinear TPU, gap contact) | F = 5, 15 N (53°, 151°) | 0.11 % | 0.5 % |
+
+A8–A12 check the spatial rod (`softrobot_sim/rod3d.py`) used for multi-segment robots: tendon geometry
+in any direction, torsion, out-of-plane large deflection, tendons that end part-way, and that it
+reproduces the planar solver (nonlinear material, contact) when the bending stays in one plane.
+
+**Fatigue and creep** use published law forms (Lake–Thomas crack growth, Basquin–Goodman, log-time
+creep). Their coefficients are placeholders and are **not validated** against printed-TPU tests. The
+calibration routines recover known coefficients from synthetic data (creep C = 0.1000 from
+`test_data/examples/creep_hold_example.csv`, generated with C = 0.10). Calibrate both with your own
+prints before trusting absolute cycle counts or drift. **Inverse design** re-uses the validated forward
+model for every candidate, so it adds no new model error, but it is only as good as the forward model.
 
 The raw output is in `validation/results_analytic.json`.
 

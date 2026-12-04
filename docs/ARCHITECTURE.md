@@ -89,11 +89,64 @@ A planar, extensible Kirchhoff (Cosserat) rod:
 - `find_limits` returns the first failure, the gap-closure load and the actuator limit. The governing
   one sets the **maximum usable angle**.
 
-### 7. Outputs
+### 7. Spatial rod and multi-segment robots (`rod3d.py`, `tdcr3d.py`)
+- **State:** position r, frame R = [d1 d2 d3] (section y along d1, z along d2) and internal force
+  and moment. Strains: axial ε₀, bending u1, u2 and twist u3.
+- **Kinematics:** r' = (1+ε₀)·d3 and R' = R·û, integrated with a midpoint Rodrigues update.
+- **Sections:** `Fibers2D` puts the fibres on a 2-D grid. Fibre strain is e = ε₀ + u1·z − u2·y.
+  Newton's method solves (N, m1, m2) for (ε₀, u1, u2); stiff and contact groups are coarsened. Torsion
+  is linear, u3 = M3/GJ.
+- **Tendons:** `Tendon3D(force, y, z, mu, s_end)`. The force acts as F·(e3 × p); `s_end` lets tendons
+  end part-way along the robot, which is how multi-segment robots are built. Capstan friction uses the
+  wrap angle.
+- **Solver:** shooting on the 3 base-moment unknowns. Newton–Broyden first, then a scipy hybr/lm
+  fallback. Loads are ramped over 6 steps when no initial guess is given; if that fails, it restarts
+  from the straight shape.
+- **Planar view:** `planar_equivalent` rotates every section to its local bending axis (5° bins,
+  cached), so `failure.evaluate` (written for planar bending) checks 3-D solutions unchanged.
+  `evaluate_3d` adds torsional shear and turns the layer normal for flat prints.
+- **Planar-compatible fields:** `Rod3DSolution` exposes `x, y, theta, kappa` (projection onto the
+  bending plane), `tip_angle_deg` (unwrapped, equal to the planar angle) and `bend_direction_deg`. So
+  reports, limits and the UI handle both solvers.
+- **`TDCR3DModel`:** reads `[[segments]]`, cuts every tendon lumen, and turns a (direction, force) per
+  segment into tendon forces (NNLS + pretension). `sweep_result` returns an `analysis.SweepResult`.
+  `workspace` does Monte-Carlo poses with utilisation, plus payload deflection and stiffness.
+
+### 8. Time and cycles (`fatigue.py`, `creep.py`)
+- `failure.evaluate` also returns `fatigue_cycles` per point: Lake–Thomas crack growth from the print
+  defect for TPU (closed-form life from the tearing utilisation τ0), Basquin + Goodman for rigid
+  plastics and layer separation of rigid parts, bond stress–life for debond. `fatigue.assessment_life`
+  adds anchors and chamber walls; `life_curve(steps)` and `load_for_life` work on any sweep.
+- `creep.crept(materials, t)` temporarily scales each material's `modulus_scale` by J(t_ref)/J(t)
+  (log-time law, `creep_C` per decade). `creep_response` re-solves at a held load for each hold time.
+  `fit_creep_C` fits C to a hold test.
+
+### 9. Inverse design (`inverse_design.py`)
+- `score(metrics, targets)` returns (feasible, violation, objective). The targets are angle, max load,
+  safety factor, stiffness and life.
+- `optimize_geometry` searches design-TOML paths (`notches.depth`, `disks.pitch`, …) with
+  Latin-hypercube samples, then Nelder–Mead on a penalised objective. Evaluations are cached, and
+  dependent dimensions are kept printable.
+- `optimize_print` ranks print-settings-study variants with the same scorer.
+
+### 10. Outputs
 - `report.py` writes a Markdown report with dark-theme figures to `results/<part>/`.
 - `print_study.py` runs the print-settings study (virtual re-slices → sweeps → comparison table).
-- `calibrate.py` (package and CLI) fits tensile, bending, failure and interface calibrations, writing
-  to `data/materials_user.toml`.
+- `calibrate.py` fits tensile, bending, failure, interface, creep and fatigue calibrations, writing to
+  `materials_user.toml`.
+- `slicer_hook.py` is the slicer post-processing hook: it copies the file into uploads and POSTs
+  `/api/inbox`.
+
+### 11. Packaging (`paths.py`, `__main__.py`, `pyproject.toml`, `packaging/`)
+- **`paths.MODE`:** `source` (checkout), `installed` (pip; resources in `softrobot_sim/_res`, mapped
+  from the top-level folders by `pyproject.toml`), or `frozen` (PyInstaller; resources in
+  `sys._MEIPASS`).
+- **`paths.RES` vs `paths.WORK`:** `RES` holds the read-only resources. `WORK` is the writable
+  workspace (the checkout itself, or `%LOCALAPPDATA%\SoftRobotSim`). On first run `ensure_workspace()`
+  copies designs and examples into it. Always build paths from these, never from `__file__`.
+- **Entry points:** the CLI code lives in `softrobot_sim/webapp.py`, `cli_simulate.py`,
+  `cli_calibrate.py`, `cli_design.py` and `slicer_hook.py`. `python -m softrobot_sim <command>` and the
+  exe dispatch to them. The root `app.py`, `simulate.py` etc. are thin wrappers.
 
 ## Desktop UI
 
@@ -107,13 +160,18 @@ Long tasks run as a single background `Job`; the front end polls `/api/job` for 
 | POST | `/api/upload` | upload a file (raw body, `X-Filename` header) |
 | POST | `/api/load` `{path}` | build the model (job) |
 | GET | `/api/model` | model info: features, materials, settings, warnings |
-| POST | `/api/run` `{max_load, steps}` | load sweep (job) |
+| POST | `/api/run` `{max_load, steps, opts}` | load sweep (job); `opts` = `{direction, segment, payload}` for 3-D models |
 | GET | `/api/sweep` | frames (shape, utilisation per slice), limits, curves |
 | GET | `/api/section?step&s` | stress/strain map of one cross-section |
 | GET | `/api/along?step` | utilisation along the robot |
 | POST | `/api/config` `{text}` or `{patch}` | edit the part's TOML |
 | GET | `/api/materials` | library and calibrated materials |
-| POST | `/api/calibrate/<kind>` | bending, tensile, failure, bond (job) |
+| POST | `/api/calibrate/<kind>` | bending, tensile, failure, interface, creep, fatigue (job) |
+| POST | `/api/creep` `{load}` | angle, drift and utilisation after each hold time (job) |
+| POST | `/api/workspace` `{samples, payload}` | 3-D workspace and payload map (job) |
+| POST | `/api/design`, `/api/design/cancel` | inverse design (job); writes `uploads/<design>_optimized.toml` |
+| POST | `/api/inbox` `{path, source}` | a new file from the slicer hook or a watched folder |
+| GET | `/api/ping` | inbox version (the UI polls it every 2 s and loads new files), current model, job state |
 | GET/POST | `/api/study`, `/api/study/run`, `/api/study/cancel`, `/api/study/load` | print-settings study |
 | POST | `/api/report`, `/api/export_stl` | outputs (job) |
 | GET | `/api/job?since=n` | job state, new log lines, progress, result |
@@ -132,6 +190,10 @@ viewport), `P` (charts) and `ST` (print study).
 - **New file format:** return a `VoxelModel` (via `voxel.from_bodies` for meshes) and register the
   extension in `geometry/mesh_io.read_any`.
 - **New parametric robot:** add a generator to `geometry/parametric.py` and a `designs/*.toml`.
+- **New inverse-design variable:** add its TOML path and bounds in `inverse_design.default_variables`
+  (keep dependent dimensions valid in `_apply`).
+- **New 3-D robot type:** build its `Element` list (sections with all lumens), wrap it in `Rod3D`, and
+  return an `analysis.SweepResult` from a sweep. The server, report and UI then work unchanged.
 - **New infill pattern:** add a mask in `virtual_slicer.pattern_mask` and a load-bearing efficiency in
   `infill.efficiency`.
 

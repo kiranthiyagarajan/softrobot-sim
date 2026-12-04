@@ -137,6 +137,37 @@ Until you do this, the TPU–PLA and TPU–PETG bond strengths are **placeholder
 
 ---
 
+## 5. Creep hold test (optional)
+
+Calibrates how fast the robot keeps bending under a constant load (`creep_C`).
+
+1. Clamp the robot as for the bend test. Hang a constant weight on the tendon (or hold a constant
+   pressure), large enough for a clear bend (about half the usable angle).
+2. Read the tip angle about **10 s** after loading. That reading is the reference the material curve
+   represents. Read it again at about 1, 5, 10, 30 and 60 min (longer if you can).
+3. Enter `time_s, angle_deg` (template: `test_data/templates/creep_hold_template.csv`) in
+   **Test-print data → Creep hold test** with the held load, or run
+   `python calibrate.py creep --model <file> --data hold.csv --load <N or kPa> --tag <tag>`.
+
+The fit uses the *relative* drift (angle / first angle), so it doesn't matter if the stiffness is not
+calibrated yet. Print temperature and room temperature both change creep; test at the temperature you
+will use the robot.
+
+## 6. Cycles to failure (optional)
+
+Calibrates the fatigue coefficient at the predicted weakest spot.
+
+1. Cycle a print of the open model between 0 and a fixed peak load. A servo pulling the tendon, or a
+   pressure valve, is enough. Count the cycles until it fails (crack visible, or the tip angle drifts
+   by more than ~10 %).
+2. Enter the peak load and the cycle count in **Test-print data → Fatigue**, or run
+   `python calibrate.py fatigue --model <file> --load <peak> --cycles <N> --tag <tag>`.
+
+TPU crack growth scales `fatigue_B`; PLA/PETG stress–life scales `fatigue_sf`. If the predicted weak spot
+is a multi-material interface or an anchor, the tool refuses, because those coefficients are not
+material properties: improve the joint instead. Choose a peak load that fails in 10³–10⁵ cycles, so the
+test finishes in reasonable time and stays in the crack-growth regime.
+
 ## Using the calibrated material
 
 ```toml

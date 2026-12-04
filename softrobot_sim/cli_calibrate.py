@@ -17,6 +17,12 @@ data/materials_user.toml. Use it in a part config:   [materials]  1 = "TPU_95A@x
   4) Multi-material butt-joint coupons (TPU glued-by-printing to PLA/PETG)
      python calibrate.py interface --data test_data/bond_tpu_pla.csv --soft TPU --stiff PLA
 
+  5) Hold test: constant load, tip angle vs time (creep)
+     python calibrate.py creep --model my_tdcr.gcode.3mf --data hold.csv --load 10 --tag x1c_230C
+
+  6) A printed robot cycled 0 -> load failed after N cycles (fatigue)
+     python calibrate.py fatigue --model my_tdcr.gcode.3mf --load 12 --cycles 25000 --tag x1c_230C
+
 CSV templates are in test_data/templates/.
 """
 from __future__ import annotations
@@ -41,6 +47,10 @@ def main(argv=None):
     f.add_argument("--mode", required=True); f.add_argument("--tag", required=True); f.add_argument("--config")
     i = sub.add_parser("interface"); i.add_argument("--data", required=True); i.add_argument("--soft", default="TPU")
     i.add_argument("--stiff", required=True)
+    c = sub.add_parser("creep"); c.add_argument("--model", required=True); c.add_argument("--data", required=True)
+    c.add_argument("--load", type=float, required=True); c.add_argument("--tag", required=True); c.add_argument("--config")
+    g = sub.add_parser("fatigue"); g.add_argument("--model", required=True); g.add_argument("--load", type=float, required=True)
+    g.add_argument("--cycles", type=float, required=True); g.add_argument("--tag", required=True); g.add_argument("--config")
     sub.add_parser("list")
     a = ap.parse_args(argv)
 
@@ -62,6 +72,10 @@ def main(argv=None):
         C.fit_failure(a.model, a.load, a.mode, a.tag, a.config)
     elif a.cmd == "interface":
         C.interface(a.data, a.soft, a.stiff)
+    elif a.cmd == "creep":
+        C.fit_creep(a.model, a.data, a.load, a.tag, a.config)
+    elif a.cmd == "fatigue":
+        C.fit_fatigue(a.model, a.load, a.cycles, a.tag, a.config)
     elif a.cmd == "list":
         from softrobot_sim.materials import list_materials
         print(list_materials())

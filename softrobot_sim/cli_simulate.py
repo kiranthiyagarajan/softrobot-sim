@@ -17,6 +17,11 @@ Examples
   python simulate.py my_actuator.gcode.3mf --config my_actuator.toml --max-load 200
   python simulate.py designs/tdcr_notched_tpu95.toml
   python simulate.py designs/pneunet_tpu85_pla.toml --export-stl
+  python simulate.py designs/tdcr_notched_tpu95.toml --target-angle 90 --creep     # + creep under a held load
+  python simulate.py designs/tdcr3d_two_segment.toml --direction 30                 # 3-D, bend toward 30 deg
+  python simulate.py designs/tdcr3d_two_segment.toml --workspace --payload 20       # workspace + payload map
+
+Every run also reports the fatigue life (cycles of 0 -> load -> 0) along the sweep.
 """
 from __future__ import annotations
 
@@ -41,7 +46,17 @@ def main(argv=None):
     ap.add_argument("--out", help="output folder (default results/<name>)")
     ap.add_argument("--export-stl", action="store_true", help="(parametric designs) export STL per material")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--creep", action="store_true",
+                    help="bend angle after holding the load (target-angle load, else half of max) for 10 s - 1 week")
+    g3 = ap.add_argument_group("3-D / multi-segment designs (type = 'tdcr3d')")
+    g3.add_argument("--direction", type=float, default=0.0, help="bending direction [deg] (0 = +y, 90 = +z)")
+    g3.add_argument("--segment", type=int, help="actuate only this segment (1, 2, ...); default all")
+    g3.add_argument("--payload", type=float, default=None, help="tip payload [g] (default [loads] payload_g)")
+    g3.add_argument("--workspace", action="store_true", help="map the reachable workspace and payload stiffness")
+    g3.add_argument("--samples", type=int, help="workspace samples (default [workspace] samples)")
     a = ap.parse_args(argv)
+    from softrobot_sim.paths import resolve_input
+    a.input = str(resolve_input(a.input))
 
     verbose = not a.quiet
     kind, model, study, cfg = build(a.input, a.config, verbose=verbose)
@@ -68,7 +83,14 @@ def main(argv=None):
               "export the sliced .gcode.3mf and run simulate.py on it.")
 
     print(f"\nRunning load sweep ...")
-    if kind == "parametric_tdcr":
+    seg = (a.segment - 1) if a.segment else None
+    if kind == "tdcr3d":
+        pl = a.payload if a.payload is not None else 0.0
+        sw = model.sweep_result(F_max=a.max_load, steps=a.steps, direction_deg=a.direction, segment=seg,
+                                payload_g=pl, verbose=verbose)
+        title = f"3-D TDCR - {cfg.get('name', name)} (direction {a.direction:g} deg)"
+        stiff = lambda F: model.tip_stiffness(F, a.direction, seg)  # noqa: E731
+    elif kind == "parametric_tdcr":
         sw = model.sweep(F_max=a.max_load, steps=a.steps, verbose=verbose)
         title = f"TDCR (parametric) - {cfg.get('name', name)}"
         stiff = model.tip_stiffness
@@ -103,8 +125,47 @@ def main(argv=None):
         v = interp_load_for_angle(sw, a.target_angle)
         lines.append(f"Load for {a.target_angle:g} deg: " + (f"{v:.3g} {sw.load_unit}" if v is not None
                                                             else "not reached within the sweep"))
+    from softrobot_sim.fatigue import life_curve, load_for_life, fmt_cycles
+    curve = life_curve(sw.steps)
+    ref_load = (interp_load_for_angle(sw, a.target_angle) if a.target_angle else None) or \
+        0.5 * (lim[g]["load"] if g else sw.loads[-1])      # half the usable range
+    cyc = [c["cycles"] for c in curve]
+    N_ref = 10 ** float(np.interp(ref_load, sw.loads, np.log10(np.maximum(cyc, 1e-3))))
+    lines.append(f"Fatigue life of 0 -> {ref_load:.3g} {sw.load_unit} cycles: {fmt_cycles(N_ref)}; "
+                 f"load for 1 million cycles: {load_for_life(curve, 1e6):.3g} {sw.load_unit} "
+                 f"(placeholder coefficients until calibrated)")
+    if a.creep:
+        from softrobot_sim.creep import creep_response, HOLD_LABELS
+        if kind == "tdcr3d":
+            act = model.actuation(ref_load, a.direction, seg)
+            solve = lambda: model.solve(act, pl)  # noqa: E731
+        else:
+            lc = model.load_case(ref_load) if kind == "parametric_tdcr" else study.load_case(ref_load)
+            solve = lambda: model.rod.solve(lc)  # noqa: E731
+        cr = creep_response(model.rod, solve)
+        lines.append(f"Creep under a held {ref_load:.3g} {sw.load_unit}: " + ", ".join(
+            f"{lb} {r['angle']:.1f} deg" for lb, r in zip(HOLD_LABELS, cr) if r["ok"]))
     print("\n" + "\n".join(lines))
     extra = ["## Key numbers", ""] + [f"- {l}" for l in lines] + [""] + extra
+    if kind == "tdcr3d" and a.workspace:
+        import json
+        from softrobot_sim.tdcr3d import plot_workspace
+        from softrobot_sim.server_api import clean
+        n = int(a.samples or cfg.get("workspace", {}).get("samples", 150))
+        pl = a.payload if a.payload is not None else float(cfg.get("loads", {}).get("payload_g", 0.0))
+        print(f"\nWorkspace: {n} samples" + (f", payload {pl:g} g" if pl else "") + " ...")
+        ws = model.workspace(samples=n, payload_g=pl, log=print if verbose else None)
+        plot_workspace(ws, out / "workspace.png", title=cfg.get("name", name))
+        (out / "workspace.json").write_text(json.dumps(clean(ws)), encoding="utf-8")
+        sm = ws["summary"]
+        wl = [f"Workspace: {sm['converged']}/{sm['samples']} samples solved, {sm['safe']} without failure; "
+              f"reach {sm['reach_mm']:.1f} mm; x {sm['x_range'][0]:.0f}..{sm['x_range'][1]:.0f}, "
+              f"y {sm['y_range'][0]:.0f}..{sm['y_range'][1]:.0f}, z {sm['z_range'][0]:.0f}..{sm['z_range'][1]:.0f} mm"]
+        if "stiffness_median" in sm:
+            wl.append(f"Payload {pl:g} g: tip stiffness {sm['stiffness_min']:.3g} - {sm['stiffness_max']:.3g} N/mm "
+                      f"(median {sm['stiffness_median']:.3g}); {sm.get('safe_with_payload', 0)} poses stay safe with it")
+        print("\n".join(wl))
+        extra += ["## Workspace", ""] + [f"- {l}" for l in wl] + ["", "![workspace](workspace.png)", ""]
     rep = write_report(sw, model, out, title, extra_lines=extra)
     print(f"\nReport: {rep}")
     return 0
