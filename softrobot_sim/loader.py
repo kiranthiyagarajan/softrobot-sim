@@ -106,11 +106,14 @@ base_angle_deg = 90.0  # robot pointing up (90) / horizontal (0) / down (-90)
 
 
 def build(input_path, config_path=None, overrides=None, verbose=True, write_default_config=True):
-    """Return (kind, model, study, cfg). kind: 'part' or 'parametric_tdcr'."""
+    """Return (kind, model, study, cfg). kind: 'part', 'parametric_tdcr' or 'tdcr3d'."""
     p = Path(input_path)
     if p.suffix.lower() == ".toml":
         d = load_toml(p)
         typ = d.get("type", "tdcr")
+        if typ == "tdcr3d" or (typ == "tdcr" and d.get("segments")):
+            from .tdcr3d import TDCR3DModel
+            return "tdcr3d", TDCR3DModel(d, material_overrides=overrides), None, d
         if typ == "tdcr" and d.get("model", "beam") != "voxel":
             m = TDCRModel(d, material_overrides=overrides)
             return "parametric_tdcr", m, None, d

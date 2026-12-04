@@ -1,0 +1,55 @@
+# Two-segment 3-D TDCR: TPU 95A tube backbone with co-printed PLA disks.
+# Each segment has 3 tendons (120 deg apart); segment 2's tendons are rotated by 60 deg and run
+# through segment 1. Open in the app, or: python simulate.py designs/tdcr3d_two_segment.toml --workspace
+name = "Two-segment TDCR, 3 tendons per segment"
+type = "tdcr3d"
+
+[geometry]
+layout = "disks"
+base_angle_deg = 90.0
+
+[backbone]
+shape = "tube"
+diameter = 8.0
+inner_diameter = 2.0
+material = "TPU_95A"
+
+[disks]
+pitch = 10.0
+thickness = 2.0
+diameter = 24.0
+material = "PLA"
+join = "stacked"
+fillet_radius = 0.4
+
+[tendons]
+hole_diameter = 1.2
+friction_mu = 0.1
+pretension = 0.5            # N on every tendon (antagonistic co-contraction)
+tip_anchor_thickness = 2.0
+knot_diameter = 2.0
+
+[[segments]]
+length = 80.0
+tendons = 3
+radius = 9.5
+phase_deg = 0.0
+max_force = 15.0
+
+[[segments]]
+length = 60.0
+tendons = 3
+radius = 9.5
+phase_deg = 60.0
+max_force = 10.0
+
+[print]
+orientation = "vertical"
+layer_height = 0.2
+
+[loads]
+steps = 20
+payload_g = 20.0            # payload for the workspace stiffness map
+
+[workspace]
+samples = 150

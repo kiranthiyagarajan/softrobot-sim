@@ -198,5 +198,109 @@
   "rel_error": -0.0,
   "tol": 0.002,
   "ok": true
+ },
+ {
+  "case": "tip angle, tendon at 30 deg",
+  "model": 13.866551400298523,
+  "reference": 13.866552399752901,
+  "rel_error": -7.207663087413783e-08,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "bending direction, tendon at 30 deg",
+  "model": 29.999997615723597,
+  "reference": 30.0,
+  "rel_error": -7.947588009926676e-08,
+  "tol": 0.001,
+  "ok": true
+ },
+ {
+  "case": "tip angle, tendon at 135 deg",
+  "model": 13.866553553823607,
+  "reference": 13.866552399752901,
+  "rel_error": 8.322693863597412e-08,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "bending direction, tendon at 135 deg",
+  "model": 135.00000000000006,
+  "reference": 135.0,
+  "rel_error": 4.2106236193191124e-16,
+  "tol": 0.001,
+  "ok": true
+ },
+ {
+  "case": "twist angle, T=20 N mm",
+  "model": 103.47914728315604,
+  "reference": 103.91916271009003,
+  "rel_error": -0.004234208739359609,
+  "tol": 0.01,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=2.0",
+  "model": 0.4936605494181378,
+  "reference": 0.49345748039726123,
+  "rel_error": 0.00041152283417224993,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=2.0",
+  "model": 0.8392520698098496,
+  "reference": 0.8393582791751134,
+  "rel_error": -0.0001265363884516885,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip deflection/L, PL^2/EI=5.0",
+  "model": 0.7140204138109667,
+  "reference": 0.713791523611907,
+  "rel_error": 0.0003206681383682889,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip x/L,          PL^2/EI=5.0",
+  "model": 0.6122440629248564,
+  "reference": 0.6123716392755579,
+  "rel_error": -0.00020833157925538508,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip tangent angle vs composed rotations",
+  "model": 7.601539351421042,
+  "reference": 7.601539982989495,
+  "rel_error": -8.308427687814676e-08,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip tangent direction error [deg]",
+  "model": 7.601539982989495,
+  "reference": 7.601539982989495,
+  "rel_error": 0.0,
+  "tol": 0.003,
+  "ok": true
+ },
+ {
+  "case": "tip angle, F=5.0 N",
+  "model": 53.3514806894889,
+  "reference": 53.29464843987506,
+  "rel_error": 0.0010663781688691806,
+  "tol": 0.005,
+  "ok": true
+ },
+ {
+  "case": "tip angle, F=15.0 N",
+  "model": 150.82778353379908,
+  "reference": 150.68064444829068,
+  "rel_error": 0.0009764962583425475,
+  "tol": 0.005,
+  "ok": true
  }
 ]

@@ -11,6 +11,13 @@ built with the same Section class the part pipeline uses. The tolerance is state
   A5  pressurised off-centre cavity (follower)   -> kappa = p A_c e / EI
   A6  TPU + PLA bilayer section stiffness        -> transformed-section formula
   A7  axial follower compression                 -> eps0 = -F / EA
+  -- 3-D solver (rod3d) --
+  A8  tendon at any angle around the axis        -> same arc, bent toward the tendon
+  A9  torsion of a circular rod                  -> twist = T L / (G J), G = E/3, J = pi D^4 / 32
+  A10 out-of-plane large-deflection cantilever   -> elastica about the section's other axis
+  A11 two segments (tendon ending mid-length + full-length tendon at 90 deg)
+                                                 -> tip frame = exp(L/2 u_a) exp(L/2 u_b)
+  A12 3-D solver reduces to the planar solver (printed notched TDCR, 5 and 15 N)
 
     python validation/verify_analytic.py
 """
@@ -30,6 +37,7 @@ sys.path.insert(0, str(ROOT))
 from softrobot_sim.materials import get_material                       # noqa: E402
 from softrobot_sim.section import Section, rect, circle                 # noqa: E402
 from softrobot_sim.rod import Rod, Element, LoadCase, Tendon            # noqa: E402
+from softrobot_sim.rod3d import Rod3D, LoadCase3D, Tendon3D, expm_so3, hat, fibers2d  # noqa: E402
 
 E_TPU = 26.0
 LIN = get_material("TPU_95A").copy(name="linear_26MPa", model="elastoplastic", E=E_TPU, yield_stress=1e9,
@@ -165,9 +173,82 @@ def a7_axial():
     check("axial strain", float(np.mean(sol.eps0)), -F / sec.EA0, 2e-3)
 
 
+def circle_section(D, mat=LIN, n=161):
+    return Section("circle", (-D / 2, D / 2), (-D / 2, D / 2), ny=n, nz=n).add(circle(0, 0, D / 2), mat).finalize()
+
+
+def a8_tendon_any_angle():
+    print("A8 3-D: tendon at any angle around the axis -> same arc, bent toward the tendon")
+    D, L, r, F = 6.0, 100.0, 2.0, 2.0
+    sec = circle_section(D)
+    rod = Rod3D([Element(0.0, L, sec, "body")], 90.0, ds_max=0.5)
+    EI = fibers2d(sec).EIy
+    ref = math.degrees(F * r / EI * L)
+    for a in (30.0, 135.0):
+        y, z = r * math.cos(math.radians(a)), r * math.sin(math.radians(a))
+        sol = rod.solve(LoadCase3D(tendons=[Tendon3D(F, y, z)]))
+        check(f"tip angle, tendon at {a:g} deg", sol.tip_angle_deg, ref, 3e-3, "deg")
+        check(f"bending direction, tendon at {a:g} deg", sol.bend_direction_deg, a, 1e-3, "deg")
+
+
+def a9_torsion():
+    print("A9 3-D: torsion of a circular rod")
+    D, L, T = 6.0, 100.0, 20.0
+    sec = circle_section(D)
+    rod = Rod3D([Element(0.0, L, sec, "body")], 90.0, ds_max=0.5)
+    axis = rod.R0[:, 2]
+    sol = rod.solve(LoadCase3D(tip_moment=tuple(T * axis)))
+    GJ = E_TPU / 3.0 * math.pi * D ** 4 / 32
+    check("twist angle, T=20 N mm", sol.twist_deg, math.degrees(T * L / GJ), 1e-2, "deg")
+
+
+def a10_out_of_plane_elastica():
+    print("A10 3-D: large-deflection cantilever loaded out of the planar bending plane")
+    h, w, L = 4.0, 2.0, 100.0                          # bends about its weak axis (thickness w along z)
+    sec = rect_section(h, w, ny=81, nz=81)
+    rod = Rod3D([Element(0.0, L, sec, "body")], 0.0, ds_max=0.25)
+    EIw = E_TPU * h * w ** 3 / 12
+    for alpha in (2.0, 5.0):
+        P = alpha * EIw / L ** 2
+        sol = rod.solve(LoadCase3D(tip_force=(0.0, 0.0, -P)))
+        th, x, dz = elastica(alpha)
+        check(f"tip deflection/L, PL^2/EI={alpha}", -sol.tip[2] / L, dz, 5e-3)
+        check(f"tip x/L,          PL^2/EI={alpha}", sol.tip[0] / L, x, 5e-3)
+
+
+def a11_two_segments():
+    print("A11 3-D: tendon ending mid-length + full-length tendon at 90 deg")
+    D, L, r = 6.0, 100.0, 2.0
+    sec = circle_section(D)
+    rod = Rod3D([Element(0.0, L / 2, sec, "seg1"), Element(L / 2, L, sec, "seg2")], 90.0, ds_max=0.5)
+    EI = fibers2d(sec).EIy
+    F1, F2 = 1.5, 0.8
+    sol = rod.solve(LoadCase3D(tendons=[Tendon3D(F1, r, 0.0, s_end=L / 2), Tendon3D(F2, 0.0, r)]))
+    ua = np.array([-F2 * r / EI, F1 * r / EI, 0.0])
+    ub = np.array([-F2 * r / EI, 0.0, 0.0])
+    Rt = rod.R0 @ expm_so3(L / 2 * ua) @ expm_so3(L / 2 * ub)
+    err = math.degrees(math.acos(np.clip(Rt[:, 2] @ sol.tip_direction, -1, 1)))
+    ref = math.degrees(math.acos(np.clip(rod.R0[:, 2] @ Rt[:, 2], -1, 1)))
+    check("tip tangent angle vs composed rotations", sol.tangent_angle_deg, ref, 3e-3, "deg")
+    check("tip tangent direction error [deg]", ref + err, ref, 3e-3)
+
+
+def a12_planar_reduction():
+    print("A12 3-D solver vs planar solver on a printed notched TDCR (nonlinear TPU, contact)")
+    from softrobot_sim.loader import load_toml
+    from softrobot_sim.tdcr import TDCRModel
+    m = TDCRModel(load_toml(ROOT / "designs" / "tdcr_notched_tpu95.toml"))
+    r3 = Rod3D.from_planar(m.rod)
+    for F in (5.0, 15.0):
+        sp = m.rod.solve(LoadCase(tendons=[Tendon(F, m.r_t, m.mu)]))
+        s3 = r3.solve(LoadCase3D(tendons=[Tendon3D(F, m.r_t, 0.0, m.mu)]))
+        check(f"tip angle, F={F} N", s3.tip_angle_deg, sp.tip_angle_deg, 5e-3, "deg")
+
+
 def main():
     for f in (a1_tendon_constant_curvature, a2_tendon_friction, a3_large_deflection_cantilever, a4_self_weight,
-              a5_pressure_cavity, a6_bilayer, a7_axial):
+              a5_pressure_cavity, a6_bilayer, a7_axial, a8_tendon_any_angle, a9_torsion,
+              a10_out_of_plane_elastica, a11_two_segments, a12_planar_reduction):
         f()
     n_ok = sum(r["ok"] for r in results)
     print(f"\n{n_ok}/{len(results)} checks passed")

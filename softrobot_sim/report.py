@@ -151,6 +151,10 @@ def plot_critical_section(sw, model, path, step_index=None):
     u = _point_util(st)
     j = int(np.argmax(u))
     el = model.rod.elements[st.sol.elem[j]]
+    if getattr(st.sol, "u", None) is not None and np.ndim(st.sol.u) == 2:     # 3-D: rotate to the bending axis
+        from .rod3d import planar_equivalent
+        vrod, _ = planar_equivalent(model.rod, st.sol)
+        el = vrod.elements[j]
     sec = el.section
     e0, k = st.sol.eps0[j], st.sol.kappa[j]
     S = sec.stress_map(e0, k)
